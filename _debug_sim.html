@@ -1,0 +1,107 @@
+<!doctype html><meta charset="utf-8"><body><pre id="out">running</pre>
+<script src="js/math.js"></script>
+<script src="js/track.js"></script>
+<script src="js/physics.js"></script>
+<script>
+const { clamp, mod } = MathX;
+window.runPlayerTests = function(){
+  const tr = new Track();
+  const out = {};
+  // Acceleration / top speed on straight (start line heading north)
+  let v = new Physics.Vehicle(tr, { start: tr.poseAtDistance(0, 0) });
+  v.auto = true; let t=0, t100=null, t200=null, t300=null, maxV=0, trace=[];
+  for(let i=0;i<60*40;i++){
+    const dt=1/120; // double steps? update handles substeps
+    v.update(1/60, {throttle:1, brake:0, steer:0, handbrake:false, boost:i<60*12});
+    t+=1/60; const kmh=v.speed*3.6; maxV=Math.max(maxV,kmh);
+    if(t100===null && kmh>=100) t100=t;
+    if(t200===null && kmh>=200) t200=t;
+    if(t300===null && kmh>=300) t300=t;
+    // keep on straight artificially if off track? straight only 300m so steers needed. Instead give infinite straight projection hack
+    v.x = -425 + tr.cx[0]*-0 ; // not; just disable wall
+  }
+  out.accelFree = {t100,t200,t300,maxV}; // may crash wall; ignore
+  return out;
+};
+window.testStraight = function(){
+  const tr = new Track();
+  // fake straight track: override project to keep on road
+  tr.project = function(x,z){ return {idx:0,s:0,u:0,x,z,tx:0,tz:-1,rx:1,rz:0,lat:0,heading:-Math.PI/2,dist2:0}; };
+  tr.surfaceAt = function(){ return {mu:1,type:'asphalt',drag:0,rumble:0}; };
+  const v = new Physics.Vehicle(tr, { start: {x:0,z:0,heading:-Math.PI/2} });
+  let t=0,t100=null,t200=null,t300=null,maxV=0,gearLog=[];
+  for(let i=0;i<60*45;i++){
+    v.update(1/60, {throttle:1, brake:0, steer:0, handbrake:false, boost:false});
+    t+=1/60; const kmh=v.speed*3.6; maxV=Math.max(maxV,kmh);
+    if(t100===null && kmh>=100) t100=t;
+    if(t200===null && kmh>=200) t200=t;
+    if(t300===null && kmh>=300) t300=t;
+    if(i%60===0) gearLog.push(Math.round(kmh)+'k/'+v.gear+'/'+Math.round(v.rpm));
+  }
+  // braking from speed
+  let brakeDist=0, brakeT=0; const sx=v.x, sz=v.z;
+  while(v.speed>0.5 && brakeT<10){ v.update(1/60,{throttle:0,brake:1,steer:0,handbrake:false,boost:false}); brakeT+=1/60; }
+  brakeDist=Math.hypot(v.x-sx,v.z-sz);
+  return {t100,t200,t300,maxV,gearLog,brakeFrom:v.speed,brakeDist,brakeT, topGear:v.gear};
+};
+window.testCorner = function(){
+  // constant radius circle test using fake track: car drives at fixed throttle and steering
+  const tr = new Track();
+  tr.project = function(x,z){ return {idx:0,s:0,u:0,x,z,tx:0,tz:-1,rx:1,rz:0,lat:0,heading:-Math.PI/2,dist2:0}; };
+  tr.surfaceAt = function(){ return {mu:1,type:'asphalt',drag:0,rumble:0}; };
+  const results = [];
+  for(const speed of [15,25,40,60]){
+    const v = new Physics.Vehicle(tr, { start: {x:0,z:0,heading:-Math.PI/2} });
+    v.vx = Math.cos(v.heading)*speed; v.vz = Math.sin(v.heading)*speed;
+    let maxLat=0, maxSlip=0, minSpeed=speed, maxSpeed=speed, spin=false, trace=[];
+    const steer = 0.55;
+    for(let i=0;i<60*4;i++){
+      v.update(1/60,{throttle:0.35,brake:0,steer,handbrake:false,boost:false});
+      const ay = Math.abs(v.aySmooth); maxLat=Math.max(maxLat,ay);
+      maxSlip=Math.max(maxSlip,Math.abs(v.slipAngleR));
+      maxSpeed=Math.max(maxSpeed,v.speed); minSpeed=Math.min(minSpeed,v.speed);
+      if(Math.abs(v.yawRate)>4) spin=true;
+    }
+    results.push({inputSpeed:speed, steerGiven:steer, maxLatG:(maxLat/9.81).toFixed(2), maxSlipDeg:(maxSlip*57.3).toFixed(1), speedRange:[(minSpeed*3.6).toFixed(0),(maxSpeed*3.6).toFixed(0)], yawRate:v.yawRate.toFixed(2), speedEnd:(v.speed*3.6).toFixed(0), gear:v.gear, rpm:Math.round(v.rpm)});
+  }
+  return results;
+};
+window.testAI = function(seconds=120, skill=0.94, count=6){
+  const tr = new Track();
+  const cars=[], drivers=[];
+  const names=['YOU','VEGA','KOBE','ROSSI','HALL','MOREN'];
+  const skills=[0.94,0.96,0.93,0.95,0.92,0.91];
+  for(let i=0;i<count;i++){
+    const slot=tr.grid[i];
+    const car=new Physics.Vehicle(tr,{start:slot});
+    cars.push(car);
+    drivers.push(new Physics.AIDriver(car,tr,{skill: skills[i]*skill/0.94, lineScale: 0.88+0.03*((i%3)-1), laneBias: (i-2)*0.15, boostSkill:true, name:names[i]}));
+  }
+  const dt=1/60; let t=0; const log=[];
+  const events={wall:0,off:0};
+  const GO=1.0;
+  while(t<seconds){
+    if(t>=GO) for(let i=0;i<cars.length;i++){
+      const c=cars[i], inp=drivers[i].computeInput(dt,cars);
+      c.update(dt,inp);
+    }
+    Physics.collideVehicles(cars);
+    for(const c of cars){
+      const p=tr.project(c.x,c.z,c.trackIdx,10); c.trackIdx=p.idx; c.proj=p; c.prevU=c.trackU; c.trackU=p.u; c.s=p.s;
+      const prev=c.prevU, cur=c.trackU;
+      if(prev>0.8 && cur<0.2){
+        c.lap++;
+        if(c.lap===1){ c.lapStart=t; }
+        else { const lt=t-c.lapStart; c.lapTimes.push(lt); c.lapStart=t; if(!c.bestLap||lt<c.bestLap)c.bestLap=lt; }
+        if(c.lap>3 && !c.finished){c.finished=true;c.finishTime=t;log.push(`${c.name||''}#${c.number} finished at ${t.toFixed(2)} laps=${c.lapTimes.map(x=>x.toFixed(2)).join(',')}`);}
+      } else if(prev<0.2 && cur>0.8){ c.lap--; }
+      if(c.wrongWayTime!==undefined){} 
+      if(c.offTrack) events.off++;
+      if(c.wallImpact>0.5) events.wall++;
+    }
+    t+=dt;
+  }
+  return {cars: cars.map((c,i)=>({name:names[i], lap:c.lap, s:c.s.toFixed(0), speed:(c.speed*3.6).toFixed(0), best:c.bestLap?c.bestLap.toFixed(2):null, laps:c.lapTimes.map(x=>x.toFixed(2)), wall:c.wallImpact.toFixed(2), gear:c.gear, boost:c.boost.toFixed(2), off:c.offTrack})), events, log};
+};
+</script>
+</body>

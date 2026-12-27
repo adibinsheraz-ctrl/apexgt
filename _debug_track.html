@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#111">
+<canvas id="c" width="1000" height="720" style="max-width:100vw;max-height:100vh;width:1000px;height:720px;object-fit:contain"></canvas>
+<script src="js/math.js"></script>
+<script src="js/track.js"></script>
+<script>
+const tr = new Track(); const c = document.getElementById('c'), g = c.getContext('2d');
+const C = window.MathX.clamp;
+let minx=1e9,maxx=-1e9,minz=1e9,maxz=-1e9;
+for(let i=0;i<tr.N;i++){minx=Math.min(minx,tr.cx[i]);maxx=Math.max(maxx,tr.cx[i]);minz=Math.min(minz,tr.cz[i]);maxz=Math.max(maxz,tr.cz[i]);}
+const pad=70; const sx=(c.width-pad*2)/(maxx-minx), sz=(c.height-pad*2)/(maxz-minz); const sc=Math.min(sx,sz); const ox=(c.width-(maxx-minx)*sc)/2, oz=(c.height-(maxz-minz)*sc)/2;
+function P(x,z){return [ox+(x-minx)*sc, oz+(z-minz)*sc];}
+function ribbon(hw, style){ g.beginPath(); for(let i=0;i<=tr.N;i++){const k=i%tr.N; const p=P(tr.cx[k]+tr.rx[k]*hw, tr.cz[k]+tr.rz[k]*hw); i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]);} for(let i=tr.N;i>=0;i--){const k=i%tr.N; const p=P(tr.cx[k]-tr.rx[k]*hw, tr.cz[k]-tr.rz[k]*hw); g.lineTo(p[0],p[1]);} g.closePath(); g.fillStyle=style; g.fill(); }
+ribbon(tr.wallOffset,'#333'); ribbon(tr.halfWidth+tr.kerbWidth,'#7a2c2c'); ribbon(tr.halfWidth,'#555');
+// kerbs
+g.fillStyle='#fff'; for(let i=0;i<tr.N;i++){ if(tr.kerb[i] && (i%2===0)){ for(const s of [1,-1]){ const a=P(tr.cx[i]+tr.rx[i]*s*(tr.halfWidth+tr.kerbWidth*0.5), tr.cz[i]+tr.rz[i]*s*(tr.halfWidth+tr.kerbWidth*0.5)); g.fillRect(a[0]-1.5,a[1]-1.5,3,3);}}}
+// racing line
+g.beginPath(); for(let i=0;i<=tr.N;i++){const k=i%tr.N; const p=P(tr.race.x[k],tr.race.z[k]); i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]);} g.strokeStyle='#3df'; g.lineWidth=2; g.stroke();
+// direction arrows
+for(let i=0;i<tr.N;i+=60){const p=P(tr.cx[i],tr.cz[i]); const q=P(tr.cx[i]+tr.tx[i]*25,tr.cz[i]+tr.tz[i]*25); g.strokeStyle='#ff0'; g.lineWidth=2; g.beginPath(); g.moveTo(p[0],p[1]); g.lineTo(q[0],q[1]); g.stroke();}
+// start line / grid
+for(let r=0;r<6;r++){const s=tr.grid[r]; const p=P(s.x,s.z); g.fillStyle=r===5?'#0f0':'#f80'; g.beginPath(); g.arc(p[0],p[1],6,0,7); g.fill();}
+const st=P(tr.cx[0],tr.cz[0]); g.fillStyle='#fff'; g.fillRect(st[0]-5,st[1]-5,10,10);
+// corners speed labels
+for(let i=0;i<tr.N;i+=Math.floor(tr.N/24)){const p=P(tr.cx[i],tr.cz[i]); g.fillStyle='#fff'; g.font='10px monospace'; g.fillText(Math.round(tr.race.speed[i]*3.6)+' k'+(tr.race.offset[i]).toFixed(1), p[0]+10,p[1]-8);}
+document.title = 'L='+tr.length.toFixed(0)+' N='+tr.N+' minSpeed='+Math.min(...tr.race.speed).toFixed(1)+' grid0=('+tr.grid[0].x.toFixed(1)+','+tr.grid[0].z.toFixed(1)+') grid5=('+tr.grid[5].x.toFixed(1)+','+tr.grid[5].z.toFixed(1)+')';
+</script>
+</body>

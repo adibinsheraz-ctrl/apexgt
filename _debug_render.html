@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>APEX GT — render debug</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; left: 8px; top: 8px; color: #9f9; font: 12px Consolas, monospace; background: rgba(0,0,0,.55); padding: 4px 8px; white-space: pre; z-index: 5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud">loading…</div>
+<script src="js/math.js"></script>
+<script src="js/track.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/glutil.js"></script>
+<script src="js/shaders.js"></script>
+<script src="js/r_props.js"></script>
+<script src="js/r_atlas.js"></script>
+<script src="js/r_car.js"></script>
+<script src="js/r_world.js"></script>
+<script src="js/renderer.js"></script>
+<script>
+(function () {
+  'use strict';
+  const qs = new URLSearchParams(location.search);
+  const hud = document.getElementById('hud');
+  const canvas = document.getElementById('gl');
+  const dbg = window.dbg = { errors: [] };
+  window.addEventListener('error', e => { dbg.errors.push(String(e.message)); hud.textContent = 'ERROR: ' + e.message; });
+  try {
+    const t0 = performance.now();
+    const track = new Track();
+    dbg.track = track;
+    const renderer = dbg.renderer = new Renderer(canvas, track);
+    dbg.buildMs = performance.now() - t0;
+
+    const slot = track.grid[2];
+    const car = dbg.car = new Physics.Vehicle(track, {
+      name: 'YOU', team: 'APEX', isPlayer: true, number: 7, colorSet: 0,
+      start: { x: slot.x, z: slot.z, heading: slot.heading }
+    });
+    dbg.ai = new Physics.AIDriver(car, track, { skill: 0.94, colorSet: 0 });
+    car._ai = dbg.ai;
+    dbg.cars = [car];
+    if (qs.get('traffic') === '1') {
+      const sets = [1, 2, 3, 4, 5];
+      for (let i = 0; i < 5; i++) {
+        const sl = track.grid[i];
+        const c = new Physics.Vehicle(track, { name: 'AI' + i, isAI: true, number: i + 1, colorSet: sets[i], start: { x: sl.x, z: sl.z, heading: sl.heading } });
+        c._ai = new Physics.AIDriver(c, track, { skill: 0.94, colorSet: sets[i] });
+        dbg.cars.push(c);
+      }
+    }
+    const state = dbg.state = {
+      theme: qs.get('theme') || 'golden',
+      quality: qs.get('q') || 'high',
+      camMode: qs.get('cam') || 'menu',
+      menu: (qs.get('cam') || 'menu') === 'menu',
+      cars: dbg.cars, player: car, fade: 1, paused: false, orbitAngle: 0.72,
+      lights: { on: 0, green: false }
+    };
+    if (qs.get('lights')) state.lights.on = +qs.get('lights');
+    if (qs.get('green') === '1') state.lights.green = true;
+    if (state.menu) state.orbitAngle = qs.get('ang') !== null ? +qs.get('ang') : 0.72;
+
+    dbg.simTime = 0;
+    dbg.simulate = function (seconds, opts) {
+      opts = opts || {};
+      const dt = 1 / 60;
+      const steps = Math.round(seconds / dt);
+      for (let i = 0; i < steps; i++) {
+        for (const c of dbg.cars) {
+          if (c._ai) { const inp = c._ai.computeInput(dt, dbg.cars); c.update(dt, inp); }
+          else if (opts.throttle !== undefined) {
+            c.update(dt, { throttle: opts.throttle, brake: 0, steer: opts.steer || 0, handbrake: !!opts.handbrake, boost: !!opts.boost });
+          }
+        }
+        if (dbg.cars.length > 1) Physics.collideVehicles(dbg.cars);
+        dbg.simTime += dt;
+      }
+    };
+    dbg.frame = function (dt) { renderer.render(state, dt === undefined ? 1 / 60 : dt); };
+    dbg.info = function () {
+      const s = renderer.getStats();
+      return JSON.stringify(Object.assign({ buildMs: Math.round(dbg.buildMs), simTime: +dbg.simTime.toFixed(2), x: +car.x.toFixed(1), z: +car.z.toFixed(1), speedKmh: Math.round(car.speed * 3.6), worldTris: renderer.world.stats.worldTris, treeCount: renderer.world.treeCount, errors: dbg.errors }, s));
+    };
+
+    let last = performance.now(), frames = 0, fpsT = 0, fps = 0;
+    function loop(now) {
+      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      if (dbg.loop !== false) {
+        if (dbg.live) dbg.simulate(dt);
+        renderer.render(state, dt);
+      }
+      frames++; fpsT += dt;
+      if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
+      if (!qs.get('nohud')) hud.textContent = dbg.info() + '\nfps ' + fps + ' theme ' + state.theme + ' cam ' + (state.menu ? 'menu' : state.camMode) + (dbg.live ? ' LIVE' : '');
+      requestAnimationFrame(loop);
+    }
+    if (qs.get('live') === '1') { state.menu = false; state.camMode = qs.get('cam') || 'chase'; dbg.live = true; }
+    if (qs.get('sim')) {
+      // synchronous pre-simulation without fx (fast), then render live
+      const prev = dbg.loop; dbg.loop = false;
+      for (const c of dbg.cars) if (c._ai) c._ai.skill = 0.94;
+      dbg.simulate(+qs.get('sim') || 10);
+    }
+    dbg.ready = true;
+    requestAnimationFrame(loop);
+  } catch (e) {
+    console.error(e);
+    dbg.errors.push(String(e && e.stack || e));
+    hud.textContent = 'INIT ERROR: ' + (e && e.message || e);
+  }
+})();
+</script>
+</body>
+</html>

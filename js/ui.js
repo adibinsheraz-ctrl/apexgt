@@ -1,0 +1,296 @@
+/* APEX GT — menus, setup controls, pause & results overlays, touch controls */
+(function (global) {
+  'use strict';
+
+  const CFG = {
+    modes: [
+      { id: 'gp', label: 'GRAND PRIX' },
+      { id: 'ta', label: 'TIME ATTACK' },
+      { id: 'practice', label: 'PRACTICE' }
+    ],
+    laps: [{ value: 2, label: '2' }, { value: 3, label: '3' }, { value: 5, label: '5' }, { value: 7, label: '7' }],
+    difficulties: [
+      { id: 'rookie', label: 'ROOKIE' }, { id: 'pro', label: 'PRO' }, { id: 'ace', label: 'ACE' }
+    ],
+    diffParams: {
+      rookie: { skill: 0.868, aggression: 0.25, lineScale: 0.82, boostSkill: false },
+      pro: { skill: 0.928, aggression: 0.55, lineScale: 0.88, boostSkill: true },
+      ace: { skill: 0.974, aggression: 0.82, lineScale: 0.925, boostSkill: true }
+    },
+    themes: [
+      { id: 'golden', label: 'GOLDEN HOUR', pill: '18:42 GOLDEN HOUR' },
+      { id: 'midday', label: 'MIDDAY', pill: '13:15 MIDDAY SUN' },
+      { id: 'twilight', label: 'TWILIGHT', pill: '21:40 TWILIGHT' }
+    ],
+    gearboxes: [{ id: 'auto', label: 'AUTOMATIC' }, { id: 'manual', label: 'MANUAL' }],
+    qualities: [{ id: 'high', label: 'HIGH' }, { id: 'ultra', label: 'ULTRA' }, { id: '8k', label: '8K ULTRA' }],
+    qualityNotes: {
+      high: '<b>HIGH</b> Native internal resolution · 2048 shadows · FXAA · tuned for smooth frame rates on integrated GPUs.',
+      ultra: '<b>ULTRA</b> 1.5× supersampling up to 4K · 3072 shadow map · full bloom chain & particle FX.',
+      '8k': '<b>8K ULTRA</b> 2× SSAA target up to 7680 px wide · 4096 shadows · full FX. HDR supersampling — needs a high-end GPU.'
+    },
+    liveryNames: ['ROSSO', 'BLU', 'GIALLO', 'VERDE', 'ARANCIO', 'BIANCO', 'VIOLA', 'NERO'],
+    cams: ['chase', 'wide', 'hood', 'orbit'],
+    camLabels: { chase: 'CHASE', wide: 'WIDE', hood: 'HOOD', orbit: 'ORBIT' },
+    roster: [
+      { name: 'VEGA', team: 'SOLARIS', number: 11 },
+      { name: 'KOBE', team: 'KESTREL', number: 23 },
+      { name: 'ROSSI', team: 'CORSA NERA', number: 44 },
+      { name: 'HALL', team: 'NORTHSTAR', number: 16 },
+      { name: 'MOREN', team: 'AURELIA', number: 63 }
+    ],
+    player: { name: 'YOU', team: 'APEX FACTORY', number: 7 }
+  };
+
+  const $ = id => document.getElementById(id);
+  function fmtT(t) {
+    if (t == null || !isFinite(t) || t <= 0) return '—';
+    const m = Math.floor(t / 60), s = t - m * 60;
+    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(3);
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+
+  const UI = {
+    CFG,
+    isTouch: (('ontouchstart' in global) || (navigator.maxTouchPoints > 0)) && global.matchMedia && global.matchMedia('(pointer: coarse)').matches,
+    els: {},
+
+    init(game) {
+      this.game = game;
+      const tr = game.track, R = game.renderer;
+      this.els = {
+        loading: $('loading'), loadFill: $('load-fill'), loadMsg: $('load-msg'), loadErr: $('load-err'),
+        menu: $('menu'), hud: $('hud'), fade: $('fade'), touch: $('touch'),
+        pause: $('overlay-pause'), results: $('overlay-results'),
+        tcLen: $('tc-len'), tcTurns: $('tc-turns'), qnote: $('qnote'), startSub: $('start-sub'),
+        pill: document.querySelector('.pill'), livName: null,
+        footFps: $('foot-fps'), startBtn: $('btn-start'),
+        startLights: $('start-lights'), resBody: $('results-body')
+      };
+      if (this.isTouch) document.body.classList.add('touch');
+
+      // track card data
+      this.els.tcLen.textContent = (tr.length / 1000).toFixed(2) + ' KM';
+      let turns = 0, inTurn = false;
+      for (let i = 0; i < tr.N; i++) {
+        const s = Math.abs(tr.curvature[i]) > 0.0085 ? Math.sign(tr.curvature[i]) : 0;
+        if (s !== 0 && !inTurn) { turns++; inTurn = true; } else if (s === 0) inTurn = false;
+      }
+      this.els.tcTurns.textContent = turns + ' TURNS';
+
+      // ---- setup controls
+      const buildSeg = (id, items, key, mapVal) => {
+        const box = $(id); box.innerHTML = '';
+        items.forEach(it => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.dataset.value = String(it.value !== undefined ? it.value : it.id);
+          b.textContent = it.label;
+          b.addEventListener('click', () => {
+            const v = mapVal ? mapVal(it) : (it.value !== undefined ? it.value : it.id);
+            game.audio.ui();
+            game.setSetting(key, v);
+          });
+          box.appendChild(b);
+        });
+      };
+      buildSeg('opt-mode', CFG.modes, 'mode');
+      buildSeg('opt-laps', CFG.laps, 'laps', it => it.value);
+      buildSeg('opt-difficulty', CFG.difficulties, 'difficulty');
+      buildSeg('opt-theme', CFG.themes, 'theme');
+      buildSeg('opt-gearbox', CFG.gearboxes, 'gearbox');
+      buildSeg('opt-quality', CFG.qualities, 'quality');
+      // car model
+      buildSeg('opt-carModel', [
+        { id: 0, label: 'SUPERCAR' },
+        { id: 1, label: 'SPORTS' },
+        { id: 2, label: 'MUSCLE' }
+      ], 'carModel');
+
+      // liveries
+      const sw = $('opt-livery'); sw.innerHTML = '';
+      const LIV = global.RCar.LIVERIES;
+      for (let i = 0; i < LIV.length; i++) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'swatch'; b.dataset.value = String(i);
+        b.title = CFG.liveryNames[i] || ('LIVERY ' + (i + 1));
+        b.style.background = 'linear-gradient(135deg,' + LIV[i].a + ' 0 50%,' + LIV[i].b + ' 50% 72%,' + LIV[i].c + ' 72% 100%)';
+        b.addEventListener('click', () => { game.audio.ui(); game.setSetting('livery', i); });
+        sw.appendChild(b);
+      }
+      const nm = document.createElement('span'); nm.className = 'liv-name'; nm.id = 'liv-name'; sw.appendChild(nm);
+      this.els.livName = nm;
+
+      // ---- button bindings
+      this.els.startBtn.addEventListener('click', () => { game.audio.ui(); game.startRace(); });
+      $('hud-pause').addEventListener('click', () => game.togglePause());
+      $('hud-mute').addEventListener('click', () => game.toggleMute());
+      $('btn-resume').addEventListener('click', () => { game.audio.ui(); game.togglePause(false); });
+      $('btn-restart').addEventListener('click', () => { game.audio.ui(); game.restartRace(); });
+      $('btn-endsession').addEventListener('click', () => { game.audio.ui(); game.endSession(); });
+      $('btn-pause-audio').addEventListener('click', () => { game.toggleMute(); });
+      $('btn-quit').addEventListener('click', () => { game.audio.ui(); game.quitToMenu(); });
+      $('btn-again').addEventListener('click', () => { game.audio.ui(); game.restartRace(); });
+      $('btn-res-menu').addEventListener('click', () => { game.audio.ui(); game.quitToMenu(); });
+
+      // wheel clicks on seg labels unlock audio
+      document.addEventListener('pointerdown', () => { game.audio.init(); game.audio.resume(); }, { passive: true });
+
+      // ---- touch controls
+      if (this.isTouch) {
+        const t = this.els.touch;
+        t.querySelectorAll('[data-touch]').forEach(btn => {
+          const key = btn.dataset.touch;
+          const on = e => { e.preventDefault(); game.touch[key] = true; btn.classList.add('on'); game.audio.init(); };
+          const off = e => { game.touch[key] = false; btn.classList.remove('on'); };
+          btn.addEventListener('pointerdown', on);
+          btn.addEventListener('pointerup', off);
+          btn.addEventListener('pointercancel', off);
+          btn.addEventListener('pointerleave', off);
+          btn.addEventListener('contextmenu', e => e.preventDefault());
+        });
+      }
+      this.syncSettings(game.settings);
+    },
+
+    syncSettings(s) {
+      const mark = (id, val) => {
+        const box = $(id); if (!box) return;
+        box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.value === String(val)));
+      };
+      mark('opt-mode', s.mode);
+      mark('opt-laps', s.mode === 'gp' ? s.laps : (s.mode === 'ta' ? 5 : -1));
+      mark('opt-difficulty', s.mode === 'ta' ? -1 : s.difficulty);
+      mark('opt-theme', s.theme);
+      mark('opt-gearbox', s.gearbox);
+      mark('opt-quality', s.quality);
+      mark('opt-carModel', s.carModel);
+      const sw = $('opt-livery');
+      if (sw) sw.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.value === String(s.livery)));
+      $('opt-laps').classList.toggle('locked', s.mode !== 'gp');
+      $('opt-difficulty').classList.toggle('locked', s.mode === 'ta');
+      this.els.qnote.innerHTML = CFG.qualityNotes[s.quality] || '';
+      this.els.livName.textContent = CFG.liveryNames[s.livery] || '';
+      const th = CFG.themes.find(t => t.id === s.theme) || CFG.themes[0];
+      this.els.pill.innerHTML = 'RIVIERA COAST <i>·</i> ' + th.pill;
+      let sub;
+      const carNames = ['SUPERCAR', 'SPORTS', 'MUSCLE'];
+      if (s.mode === 'gp') sub = 'GRAND PRIX · ' + s.laps + ' LAPS · 6 CARS · ' + s.difficulty.toUpperCase() + ' · ' + carNames[s.carModel] || 'Car ' + s.carModel;
+      else if (s.mode === 'ta') sub = 'TIME ATTACK · 5 LAPS · SOLO · ' + th.label;
+      else sub = 'PRACTICE · FREE RUNNING · 5 RIVALS · ' + th.label;
+      this.els.startSub.textContent = sub;
+    },
+
+    // ---------------------------------------------------------------- loading & screens
+    setLoading(pct, msg) {
+      if (msg) $('load-msg').textContent = msg;
+      $('load-fill').style.width = Math.max(0, Math.min(100, pct)) + '%';
+    },
+    hideLoading() {
+      $('loading').classList.add('out');
+      setTimeout(() => { $('loading').classList.add('hidden'); }, 600);
+    },
+    loadError(msg) {
+      $('load-err').textContent = msg; $('load-err').classList.remove('hidden');
+      $('load-msg').textContent = 'UNABLE TO START';
+      $('loading').classList.remove('hidden', 'out');
+    },
+    showMenu() {
+      this.els.menu.classList.remove('hidden'); this.els.hud.classList.add('hidden');
+      this.els.pause.classList.add('hidden'); this.els.results.classList.add('hidden');
+      this.els.touch.classList.add('hidden');
+      HUD.setLights(0, false, false); HUD.flashGo(false);
+    },
+    showRace() {
+      this.els.menu.classList.add('hidden'); this.els.hud.classList.remove('hidden');
+      this.els.pause.classList.add('hidden'); this.els.results.classList.add('hidden');
+      this.els.touch.classList.toggle('hidden', !this.isTouch);
+    },
+    setPaused(show, game) {
+      this.els.pause.classList.toggle('hidden', !show);
+      this.els.touch.classList.toggle('hidden', show || !this.isTouch);
+      if (show) {
+        const s = game.settings, mode = game.race.mode;
+        const modeLbl = mode === 'gp' ? 'GRAND PRIX' : (mode === 'ta' ? 'TIME ATTACK' : 'PRACTICE');
+        const laps = mode === 'gp' ? s.laps + ' LAPS' : (mode === 'ta' ? '5 LAPS' : 'FREE RUNNING');
+        $('pause-sub').textContent = modeLbl + ' · ' + laps + (mode === 'ta' ? '' : ' · ' + s.difficulty.toUpperCase()) + ' · AURELIA COAST';
+        $('btn-endsession').classList.toggle('hidden', mode !== 'practice');
+        $('btn-restart').textContent = mode === 'practice' ? 'RESTART SESSION' : 'RESTART RACE';
+        $('btn-pause-audio').textContent = 'SOUND: ' + (game.audio.muted ? 'OFF' : 'ON');
+      }
+    },
+    refreshPauseAudio() {
+      $('btn-pause-audio').textContent = 'SOUND: ' + (this.game.audio.muted ? 'OFF' : 'ON');
+    },
+
+    // ---------------------------------------------------------------- results
+    showResults(game) {
+      const race = game.race, res = race.results, s = game.settings;
+      const mode = race.mode;
+      const modeLbl = mode === 'gp' ? 'GRAND PRIX' : (mode === 'ta' ? 'TIME ATTACK' : 'PRACTICE');
+      $('res-kicker').textContent = mode === 'gp' ? 'CHEQUERED FLAG' : (mode === 'ta' ? 'TIME ATTACK' : 'PRACTICE SESSION');
+      $('res-title').textContent = mode === 'gp' ? 'RACE COMPLETE' : 'SESSION COMPLETE';
+      const lapTxt = mode === 'gp' ? s.laps + ' LAPS' : (mode === 'ta' ? '5 LAPS' : 'FREE RUNNING');
+      $('res-sub').textContent = 'AURELIA COAST CIRCUIT · ' + modeLbl + ' · ' + lapTxt + (mode === 'ta' ? '' : ' · ' + s.difficulty.toUpperCase());
+
+      const me = res.rows.find(r => r.isPlayer);
+      const myPos = res.rows.indexOf(me) + 1;
+      if (mode === 'ta') {
+        $('res-pos').textContent = fmtT(me.bestLap);
+        $('res-pos-label').textContent = 'FASTEST LAP';
+      } else {
+        $('res-pos').textContent = 'P' + myPos;
+        $('res-pos-label').textContent = mode === 'gp' ? 'FINISHING POSITION' : 'CLASSIFICATION';
+      }
+
+      const best = res.fastestLap, bestAll = best ? best.time : 0;
+      let html = '';
+      for (let i = 0; i < res.rows.length; i++) {
+        const r = res.rows[i];
+        const liv = global.RCar.LIVERIES[((r.colorSet | 0) % 8 + 8) % 8];
+        const posCls = i === 0 ? 'gold' : (i === 1 ? 'silver' : (i === 2 ? 'bronze' : ''));
+        let last;
+        if (mode === 'practice') {
+          last = r.lapsDone + (r.lapsDone === 1 ? ' LAP' : ' LAPS');
+        } else if (r.isPlayer && mode === 'ta') {
+          last = fmtT(r.totalTime);
+        } else if (!r.finished) {
+          last = 'DNF';
+        } else if (i === 0) {
+          last = fmtT(r.totalTime);
+        } else if (r.lapsDone < res.rows[0].lapsDone) {
+          last = '+' + (res.rows[0].lapsDone - r.lapsDone) + (res.rows[0].lapsDone - r.lapsDone === 1 ? ' LAP' : ' LAPS');
+        } else {
+          last = '+' + Math.max(0.001, r.totalTime - res.rows[0].totalTime).toFixed(3);
+        }
+        let tags = '';
+        if (r.isPlayer) tags += '<span class="r-tag gold">YOU</span>';
+        if (best && r === best.driver) tags += '<span class="r-tag">FASTEST LAP</span>';
+        html += '<tr class="' + (r.isPlayer ? 'r-me' : '') + '">' +
+          '<td class="r-pos ' + posCls + '">' + (i + 1) + '</td>' +
+          '<td><span class="r-chip" style="background:linear-gradient(180deg,' + liv.a + ' 0 62%,' + liv.b + ' 62% 82%,' + liv.c + ' 82%)"></span>' +
+          '<span class="r-name">' + esc(r.name) + '</span>' + tags + '</td>' +
+          '<td class="r-team">' + esc(r.team) + ' · #' + r.number + '</td>' +
+          '<td class="r-best">' + fmtT(r.bestLap) + '</td>' +
+          '<td class="r-gap">' + last + '</td></tr>';
+      }
+      this.els.resBody.innerHTML = html;
+      const colTxt = mode === 'practice' ? 'LAPS COMPLETED' : 'TIME / GAP';
+      $('res-col-time').textContent = colTxt;
+
+      const fl = res.fastestLap;
+      let stats = '<div>FASTEST LAP <b>' + (fl && fl.time ? fmtT(fl.time) + ' · ' + esc(fl.driver.name) : '—') + '</b></div>' +
+        '<div>YOUR BEST <b>' + fmtT(me.bestLap) + '</b> · TOP SPEED <b>' + (res.topSpeed || 0) + ' KM/H</b> · LAPS <b>' + me.lapsDone + '</b></div>';
+      $('res-stats').innerHTML = stats;
+      $('btn-again').innerHTML = (mode === 'practice' ? 'RESTART SESSION' : 'RACE AGAIN') + ' <kbd>ENTER</kbd>';
+
+      this.els.results.classList.remove('hidden');
+      this.els.hud.classList.add('hidden');
+      this.els.pause.classList.add('hidden');
+      this.els.touch.classList.add('hidden');
+    }
+  };
+
+  global.UI = UI;
+})(window);
