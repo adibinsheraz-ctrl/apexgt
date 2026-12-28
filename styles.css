@@ -505,6 +505,18 @@ button {
   border-bottom: 1px solid var(--border);
 }
 
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.go-race-btn {
+  width: 100%;
+  padding: 12px 18px;
+  font-size: 13px;
+  letter-spacing: .16em;
+}
+
 .dev-card {
   display: flex;
   flex-direction: column;

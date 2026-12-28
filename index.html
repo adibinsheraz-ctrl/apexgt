@@ -30,7 +30,7 @@
     </div>
   </div>
 
-  <!-- ============================================================ MAIN MENU -->
+  <!-- ============================================================ MENU 1: START -->
   <div id="menu" class="screen hidden">
     <div class="menu-left">
       <header class="m-head">
@@ -44,43 +44,45 @@
 
       <div class="panel">
         <div class="row">
-          <label>CAR</label>
-          <div class="seg small" id="opt-carModel"></div>
+          <label for="opt-name">DRIVER</label>
+          <input id="opt-name" class="name-input name-input-sm" type="text" maxlength="8" minlength="3" autocomplete="off" spellcheck="false" placeholder="3–8 CHARS">
         </div>
-        <div class="car-spec-line" id="car-spec-line">TWIN-TURBO V8 · 690 BHP · ACTIVE AERO</div>
+        <div id="menu-name-err" class="name-err hidden">Enter 3–8 characters to continue.</div>
       </div>
 
       <div class="menu-actions">
-        <button id="btn-start" class="btn-start">
-          <span class="bs-main">START RACE</span>
-          <span class="bs-sub" id="start-sub">GRAND PRIX · 3 LAPS · 6 CARS</span>
+        <button id="btn-start" class="btn-start" type="button">
+          <span class="bs-main">START</span>
+          <span class="bs-sub" id="start-sub">SETUP &amp; RACE</span>
           <span class="bs-key">ENTER</span>
         </button>
-        <button id="btn-settings" class="btn settings-btn" type="button">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="3" />
-            <path
-              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
-          <span>SETTINGS</span>
-        </button>
+      </div>
+
+      <div class="dev-card">
+        <div class="dev-title">DEVELOPER</div>
+        <div class="dev-grid">
+          <span>ADI BIN SHERAZ</span>
+          <span>@ADIBINSHERAZ</span>
+          <span>ADISOCIAL.VERCEL.APP</span>
+          <span>APEX GT · WEBGL2</span>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- ============================================================ SETTINGS FOLDER MODAL -->
+  <!-- ============================================================ MENU 2: SETTINGS / SETUP -->
   <div id="overlay-settings" class="overlay hidden">
     <div class="panel-modal settings-panel">
       <div class="settings-head">
-        <div class="pm-title">SETTINGS</div>
-        <button id="btn-settings-close" class="btn ghost close-btn" type="button">DONE</button>
+        <div class="pm-title">SETUP</div>
+        <button id="btn-settings-close" class="btn ghost close-btn" type="button">BACK</button>
       </div>
       <div class="settings-body">
         <div class="row">
-          <label for="opt-name">DRIVER</label>
-          <input id="opt-name" class="name-input name-input-sm" type="text" maxlength="8" minlength="3" autocomplete="off" spellcheck="false" placeholder="3–8 CHARS">
+          <label>CAR</label>
+          <div class="seg small" id="opt-carModel"></div>
         </div>
+        <div class="car-spec-line" id="car-spec-line">TWIN-TURBO V8 · 690 BHP · ACTIVE AERO</div>
         <div class="row">
           <label>MODE</label>
           <div class="seg" id="opt-mode"></div>
@@ -108,14 +110,8 @@
           <div class="swatches" id="opt-livery"></div>
         </div>
       </div>
-      <div class="dev-card">
-        <div class="dev-title">DEVELOPER</div>
-        <div class="dev-grid">
-          <span>ADI BIN SHERAZ</span>
-          <span>@ADIBINSHERAZ</span>
-          <span>ADISOCIAL.VERCEL.APP</span>
-          <span>APEX GT · WEBGL2</span>
-        </div>
+      <div class="settings-actions">
+        <button id="btn-go-race" class="btn primary go-race-btn" type="button">RACE <kbd>ENTER</kbd></button>
       </div>
     </div>
   </div>

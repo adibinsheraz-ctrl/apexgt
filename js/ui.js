@@ -170,17 +170,32 @@
       const nm = document.createElement('span'); nm.className = 'liv-name'; nm.id = 'liv-name'; sw.appendChild(nm);
       this.els.livName = nm;
 
-      // driver name input inside settings
+      // driver name input on Menu 1
       const optName = $('opt-name');
+      const menuNameErr = $('menu-name-err');
+      const validateMenuName = () => {
+        if (!optName) return game.settings.playerName || '';
+        const clean = optName.value.toUpperCase().replace(/[^A-Z0-9_ -]/g, '').trim().slice(0, 8);
+        if (clean.length >= 3) {
+          optName.value = clean;
+          game.setSetting('playerName', clean);
+          if (menuNameErr) menuNameErr.classList.add('hidden');
+          return clean;
+        }
+        return '';
+      };
       if (optName) {
         optName.value = game.settings.playerName || '';
-        optName.addEventListener('change', () => {
-          const clean = optName.value.toUpperCase().replace(/[^A-Z0-9_ -]/g, '').trim().slice(0, 8);
-          if (clean.length >= 3) {
-            optName.value = clean;
-            game.setSetting('playerName', clean);
-          } else {
-            optName.value = game.settings.playerName || '';
+        optName.addEventListener('change', () => { validateMenuName(); });
+        optName.addEventListener('input', () => {
+          if (menuNameErr && optName.value.trim().length >= 3) menuNameErr.classList.add('hidden');
+        });
+        optName.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (validateMenuName()) this.openSetupMenu(game);
+            else if (menuNameErr) menuNameErr.classList.remove('hidden');
           }
         });
       }
@@ -214,14 +229,8 @@
         });
       }
 
-      // settings folder toggle
+      // 2-step menu: Menu 1 START -> Menu 2 SETUP/SETTINGS -> Direct Race
       const settingsOverlay = $('overlay-settings');
-      if ($('btn-settings') && settingsOverlay) {
-        $('btn-settings').addEventListener('click', () => {
-          game.audio.ui();
-          settingsOverlay.classList.remove('hidden');
-        });
-      }
       if ($('btn-settings-close') && settingsOverlay) {
         $('btn-settings-close').addEventListener('click', () => {
           game.audio.ui();
@@ -236,11 +245,25 @@
           }
         });
       }
+      if ($('btn-go-race')) {
+        $('btn-go-race').addEventListener('click', () => {
+          if (this.isTouch) this.requestLandscapeFullscreen();
+          if (settingsOverlay) settingsOverlay.classList.add('hidden');
+          game.audio.ui();
+          game.startRace();
+        });
+      }
 
-      // ---- button bindings
+      // ---- button bindings (Menu 1 START opens Menu 2 Setup/Settings)
       this.els.startBtn.addEventListener('click', () => {
         if (this.isTouch) this.requestLandscapeFullscreen();
-        game.audio.ui(); game.startRace();
+        game.audio.ui();
+        if (validateMenuName()) {
+          this.openSetupMenu(game);
+        } else {
+          if (menuNameErr) menuNameErr.classList.remove('hidden');
+          if (optName) optName.focus();
+        }
       });
       $('hud-pause').addEventListener('click', () => game.togglePause());
       $('hud-mute').addEventListener('click', () => game.toggleMute());
@@ -365,7 +388,19 @@
       this.els.startSub.textContent = sub;
     },
 
+    openSetupMenu(game) {
+      const ov = $('overlay-settings');
+      if (ov) ov.classList.remove('hidden');
+    },
+
     promptPlayerName(game) {
+      const optName = $('opt-name');
+      const menuNameErr = $('menu-name-err');
+      if (optName) {
+        if (menuNameErr) menuNameErr.classList.remove('hidden');
+        optName.focus();
+        return;
+      }
       const ov = $('overlay-name');
       const inp = $('input-player-name');
       const err = $('name-err');
@@ -394,11 +429,13 @@
       this.els.menu.classList.remove('hidden'); this.els.hud.classList.add('hidden');
       this.els.pause.classList.add('hidden'); this.els.results.classList.add('hidden');
       this.els.touch.classList.add('hidden');
+      if ($('overlay-settings')) $('overlay-settings').classList.add('hidden');
       HUD.setLights(0, false, false); HUD.flashGo(false);
     },
     showRace() {
       this.els.menu.classList.add('hidden'); this.els.hud.classList.remove('hidden');
       this.els.pause.classList.add('hidden'); this.els.results.classList.add('hidden');
+      if ($('overlay-settings')) $('overlay-settings').classList.add('hidden');
       this.els.touch.classList.toggle('hidden', !this.isTouch);
     },
     setPaused(show, game) {

@@ -122,7 +122,17 @@
       this.audio.init(); this.audio.resume();
       if (code === 'KeyM') { this.toggleMute(); return; }
       if (this.screen === 'menu') {
-        if (code === 'Enter' || code === 'NumpadEnter') this.startRace();
+        if (code === 'Enter' || code === 'NumpadEnter') {
+          const ov = document.getElementById('overlay-settings');
+          if (ov && !ov.classList.contains('hidden')) {
+            ov.classList.add('hidden');
+            this.startRace();
+          } else if (this.settings.playerName && this.settings.playerName.length >= 3) {
+            global.UI.openSetupMenu(this);
+          } else {
+            global.UI.promptPlayerName(this);
+          }
+        }
         return;
       }
       if (this.screen === 'results') {
