@@ -54,8 +54,45 @@
 
   const UI = {
     CFG,
-    isTouch: (('ontouchstart' in global) || (navigator.maxTouchPoints > 0)) && global.matchMedia && global.matchMedia('(pointer: coarse)').matches,
+    isTouch: (('ontouchstart' in global) || (navigator.maxTouchPoints > 0)) && !(global.matchMedia && global.matchMedia('(hover: hover) and (pointer: fine)').matches),
+    _portraitDismissed: false,
     els: {},
+
+    requestLandscapeFullscreen() {
+      const docEl = document.documentElement;
+      const reqFs = docEl.requestFullscreen || docEl.webkitRequestFullscreen || docEl.msRequestFullscreen;
+      const lockOri = () => {
+        try {
+          if (global.screen && global.screen.orientation && global.screen.orientation.lock) {
+            return global.screen.orientation.lock('landscape').catch(() => {});
+          }
+        } catch (e) { /* ignore */ }
+        return Promise.resolve();
+      };
+      if (reqFs && !document.fullscreenElement && !document.webkitFullscreenElement) {
+        try {
+          const p = reqFs.call(docEl, { navigationUI: 'hide' });
+          if (p && typeof p.then === 'function') {
+            p.then(lockOri).catch(() => lockOri());
+          } else {
+            lockOri();
+          }
+        } catch (e) {
+          lockOri();
+        }
+      } else {
+        lockOri();
+      }
+    },
+
+    _syncOrientation() {
+      if (!this.isTouch) return;
+      const portrait = global.innerHeight > global.innerWidth;
+      document.body.classList.toggle('portrait-prompt', portrait && !this._portraitDismissed);
+      if (this.game && this.game.renderer) {
+        global.requestAnimationFrame(() => this.game.renderer.resizeIfNeeded(true));
+      }
+    },
 
     init(game) {
       this.game = game;
@@ -123,31 +160,92 @@
       this.els.livName = nm;
 
       // ---- button bindings
-      this.els.startBtn.addEventListener('click', () => { game.audio.ui(); game.startRace(); });
+      this.els.startBtn.addEventListener('click', () => {
+        if (this.isTouch) this.requestLandscapeFullscreen();
+        game.audio.ui(); game.startRace();
+      });
       $('hud-pause').addEventListener('click', () => game.togglePause());
       $('hud-mute').addEventListener('click', () => game.toggleMute());
+      if ($('hud-reset')) $('hud-reset').addEventListener('click', () => { game.audio.ui(); game.resetPlayer(); });
+      if ($('hud-fs')) $('hud-fs').addEventListener('click', () => { game.audio.ui(); this.requestLandscapeFullscreen(); });
+      if ($('hud-cam') && this.isTouch) $('hud-cam').addEventListener('click', () => { game.audio.ui(); game.toggleCamera(); });
       $('btn-resume').addEventListener('click', () => { game.audio.ui(); game.togglePause(false); });
-      $('btn-restart').addEventListener('click', () => { game.audio.ui(); game.restartRace(); });
+      $('btn-restart').addEventListener('click', () => {
+        if (this.isTouch) this.requestLandscapeFullscreen();
+        game.audio.ui(); game.restartRace();
+      });
       $('btn-endsession').addEventListener('click', () => { game.audio.ui(); game.endSession(); });
       $('btn-pause-audio').addEventListener('click', () => { game.toggleMute(); });
       $('btn-quit').addEventListener('click', () => { game.audio.ui(); game.quitToMenu(); });
-      $('btn-again').addEventListener('click', () => { game.audio.ui(); game.restartRace(); });
+      $('btn-again').addEventListener('click', () => {
+        if (this.isTouch) this.requestLandscapeFullscreen();
+        game.audio.ui(); game.restartRace();
+      });
       $('btn-res-menu').addEventListener('click', () => { game.audio.ui(); game.quitToMenu(); });
 
-      // wheel clicks on seg labels unlock audio
+      if ($('btn-landscape')) {
+        $('btn-landscape').addEventListener('click', () => {
+          game.audio.ui();
+          this.requestLandscapeFullscreen();
+          this._syncOrientation();
+        });
+      }
+      if ($('btn-portrait-ok')) {
+        $('btn-portrait-ok').addEventListener('click', () => {
+          game.audio.ui();
+          this._portraitDismissed = true;
+          this._syncOrientation();
+        });
+      }
+
+      // unlock audio & trigger immersive fullscreen + landscape on mobile
       document.addEventListener('pointerdown', () => { game.audio.init(); game.audio.resume(); }, { passive: true });
 
-      // ---- touch controls
       if (this.isTouch) {
+        // Attempt orientation lock immediately (works in installed PWAs / some WebViews)
+        try {
+          if (global.screen && global.screen.orientation && global.screen.orientation.lock) {
+            global.screen.orientation.lock('landscape').catch(() => {});
+          }
+        } catch (e) { /* ignore */ }
+
+        const autoImmersive = () => {
+          this.requestLandscapeFullscreen();
+        };
+        document.addEventListener('touchend', autoImmersive, { once: true, passive: true });
+        document.addEventListener('pointerup', autoImmersive, { once: true, passive: true });
+
+        global.addEventListener('resize', () => this._syncOrientation());
+        global.addEventListener('orientationchange', () => setTimeout(() => this._syncOrientation(), 120));
+        this._syncOrientation();
+
+        // ---- multi-touch controls with pointer capture (no dropped/stuck inputs)
         const t = this.els.touch;
         t.querySelectorAll('[data-touch]').forEach(btn => {
           const key = btn.dataset.touch;
-          const on = e => { e.preventDefault(); game.touch[key] = true; btn.classList.add('on'); game.audio.init(); };
-          const off = e => { game.touch[key] = false; btn.classList.remove('on'); };
+          const activeIds = new Set();
+          const sync = () => {
+            const pressed = activeIds.size > 0;
+            game.touch[key] = pressed;
+            btn.classList.toggle('on', pressed);
+          };
+          const on = e => {
+            e.preventDefault();
+            activeIds.add(e.pointerId);
+            if (btn.setPointerCapture) {
+              try { btn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+            }
+            sync();
+            game.audio.init();
+          };
+          const off = e => {
+            activeIds.delete(e.pointerId);
+            sync();
+          };
           btn.addEventListener('pointerdown', on);
           btn.addEventListener('pointerup', off);
           btn.addEventListener('pointercancel', off);
-          btn.addEventListener('pointerleave', off);
+          btn.addEventListener('lostpointercapture', off);
           btn.addEventListener('contextmenu', e => e.preventDefault());
         });
       }

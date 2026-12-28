@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#07090c">
 <meta name="format-detection" content="telephone=no">
 <title>APEX GT — Aurelia Coast Circuit</title>
@@ -158,6 +161,8 @@
 
   <button id="hud-pause" class="hud-icon-btn" title="Pause (P)"><span></span><span></span></button>
   <button id="hud-mute" class="hud-icon-btn" title="Mute (M)">♪</button>
+  <button id="hud-reset" class="hud-icon-btn mobile-only" title="Reset (R)">↺</button>
+  <button id="hud-fs" class="hud-icon-btn mobile-only" title="Fullscreen">⛶</button>
   <div class="hud-cam" id="hud-cam">CAM · CHASE</div>
 </div>
 
@@ -227,6 +232,20 @@
         <button id="btn-again" class="btn primary">RACE AGAIN <kbd>ENTER</kbd></button>
         <button id="btn-res-menu" class="btn ghost">MAIN MENU <kbd>ESC</kbd></button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ MOBILE ROTATE / FULLSCREEN -->
+<div id="rotate-overlay" class="overlay">
+  <div class="panel-modal rotate-panel">
+    <div class="rotate-icon">📱↻</div>
+    <div class="pm-kicker">MOBILE RACING MODE</div>
+    <div class="pm-title">LANDSCAPE RECOMMENDED</div>
+    <div class="pm-sub">Rotate your phone sideways or tap below to launch fullscreen landscape mode.</div>
+    <div class="pause-btns">
+      <button id="btn-landscape" class="btn primary">FULLSCREEN LANDSCAPE</button>
+      <button id="btn-portrait-ok" class="btn ghost">CONTINUE IN PORTRAIT</button>
     </div>
   </div>
 </div>
