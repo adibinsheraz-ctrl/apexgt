@@ -38,8 +38,10 @@
     return TORQUE[TORQUE.length - 1][1];
   }
   function tyreCurve(alpha) {
-    // saturating Pacejka-like curve, falls off gently past the peak
-    return Math.sin(1.25 * Math.atan(7.5 * alpha));
+    // Pacejka Magic Formula (simplified): progressive build-up, defined peak grip, controllable slide
+    const B = 6.8, C = 1.38, E = -0.35;
+    const x = B * alpha;
+    return Math.sin(C * Math.atan(x - E * (x - Math.atan(x))));
   }
 
   const CAR_SPECS = {
@@ -130,16 +132,36 @@
 
     // main fixed-timestep update (substeps for stability)
     update(dt, input) {
-      const steps = Math.max(1, Math.ceil(dt / (1 / 110)));
+      const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
       const h = dt / steps;
-      // steering input is smoothed at frame rate
       const speedNow = Math.hypot(this.vx, this.vz);
-      const maxSteer = this.maxSteerAt(speedNow);
       const steerTarget = clamp(input.steer || 0, -1, 1);
-      const rate = Math.abs(steerTarget) > Math.abs(this.steerNorm) ? 7.5 : 10.5;
+      // Speed-sensitive steering response: agile at low speed, silky and planted at high speed
+      const highSpd = clamp(speedNow / 75, 0, 1);
+      const turnIn = lerp(8.8, 5.2, highSpd);
+      const selfCenter = lerp(11.5, 13.5, highSpd);
+      const rate = Math.abs(steerTarget) > Math.abs(this.steerNorm) ? turnIn : selfCenter;
       this.steerNorm = damp(this.steerNorm, steerTarget, rate, dt);
       if (Math.abs(this.steerNorm) < 0.002 && steerTarget === 0) this.steerNorm = 0;
-      for (let i = 0; i < steps; i++) this._step(h, input);
+
+      // Progressive pedal modulation (eliminates harsh digital 0->1 jolts)
+      const thrIn = clamp(input.throttle || 0, 0, 1);
+      const brkIn = clamp(input.brake || 0, 0, 1);
+      this.throttleOut = damp(this.throttleOut || 0, thrIn, thrIn > this.throttleOut ? 11.5 : 14.0, dt);
+      this.brakeOut = damp(this.brakeOut || 0, brkIn, brkIn > this.brakeOut ? 14.0 : 16.0, dt);
+      if (this.throttleOut < 0.004 && thrIn === 0) this.throttleOut = 0;
+      if (this.brakeOut < 0.004 && brkIn === 0) this.brakeOut = 0;
+      this.braking = this.brakeOut > 0.08 && this.vLong > 0.8;
+      this.reversing = this.gear === -1;
+
+      const smoothInput = {
+        steer: input.steer,
+        throttle: this.throttleOut,
+        brake: this.brakeOut,
+        handbrake: !!input.handbrake,
+        boost: !!input.boost
+      };
+      for (let i = 0; i < steps; i++) this._step(h, smoothInput);
       // output controls reflected back for audio/visuals
       this.wheelRot += (this.vLong / CAR.wheelR) * dt;
       this.frontWheelAngle = this.steer;
@@ -249,12 +271,13 @@
       this.boosting = canBoost;
       if (canBoost) this.boost = Math.max(0, this.boost - 0.235 * dt);
 
-      // --- engine force ------------------------------------------------------
+      // --- engine force (smooth dual-clutch shift torque cut) ----------------
       let driveForce = 0;
-      const torque = torqueFor(rpmForTorque, sp) * (canBoost ? sp.boostMul : 1);
-      if (this.shiftTimer <= 0 && driveThrottle > 0.01) {
+      const shiftCut = this.shiftTimer > 0 ? 0.32 : 1.0;
+      const torque = torqueFor(rpmForTorque, sp) * (canBoost ? sp.boostMul : 1) * shiftCut;
+      if (driveThrottle > 0.01) {
         if (gNow === -1) {
-          driveForce = -driveThrottle * Math.min(1, torqueAt(Math.min(6500, rpmForTorque)) / 500) * 9000 * 0.72;
+          driveForce = -driveThrottle * Math.min(1, torqueAt(Math.min(6500, rpmForTorque)) / 500) * 9000 * 0.72 * shiftCut;
         } else {
           driveForce = driveThrottle * torque * totalRatio * CAR.efficiency / CAR.wheelR;
         }
@@ -359,25 +382,24 @@
         if (Math.abs(vLong) < 0.25) { vLong = 0; vLat = 0; }
       }
 
-      // yaw dynamics
+      // yaw dynamics (chassis inertia + progressive self-aligning torque + natural damping)
       let Mz = a * FyF * Math.cos(steer) - b * FyR;
-      // yaw damping grows at low speed, plus a touch of high-speed stability
-      Mz -= this.yawRate * (1400 * Math.exp(-speed / 7) + 55 + 18 * speed * 0.01);
+      const speedNorm = clamp(speed / 60, 0, 1);
+      Mz -= this.yawRate * (1550 * Math.exp(-speed / 7.5) + 95 + 165 * speedNorm);
       // Electronic stability control: nudges yaw rate toward the neutral-steer target.
-      // AI cars run a strong ESP map to stay tidy; the player gets a subtler, sportier calibration.
-      // Reduced intervention for more natural drift feeling
-      const speedFade = smoothstep(5.0, 14.0, speed);
+      // AI cars run a strong ESP map to stay tidy; the player gets a smooth, natural GT calibration.
+      const speedFade = smoothstep(4.5, 13.0, speed);
       if (speedFade > 0.01) {
         // grip-limited yaw rate: asking for more lock than the tyres can deliver caps the target
         const aLatCap = surf.mu * (G + (sp.kDown / m) * vLong * vLong) * 0.96;
         const rGrip = aLatCap / Math.max(Math.abs(vLong), 5.0);
         const desiredYaw = clamp((vLong * Math.tan(steer)) / L, -rGrip, rGrip);
         const yawErr = this.yawRate - desiredYaw;
-        const dead = this.isAI ? 0.015 : CAR.escDeadPlayer * 0.7;
+        const dead = this.isAI ? 0.015 : CAR.escDeadPlayer * 0.65;
         const excess = yawErr - clamp(yawErr, -dead, dead);
-        let esc = this.isAI ? CAR.escAI * 0.7 : CAR.escPlayer * 0.5;
-        if (handbrake) esc *= 0.20; // handbrake drift: much less ESP cut-in
-        Mz -= excess * CAR.Izz * esc * speedFade * 0.8; // softer ESC for drift-friendly feel
+        let esc = this.isAI ? CAR.escAI * 0.72 : CAR.escPlayer * 0.62;
+        if (handbrake) esc *= 0.18; // handbrake drift: lets the tail sweep smoothly
+        Mz -= excess * CAR.Izz * esc * speedFade * 0.85;
       }
       this.yawRate += (Mz / CAR.Izz) * dt;
       this.yawRate = clamp(this.yawRate, -3.6, 3.6);

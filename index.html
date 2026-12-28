@@ -39,8 +39,7 @@
 
       <div class="track-card">
         <div class="tc-name">AURELIA COAST</div>
-        <div class="tc-meta"><span id="tc-len">2.34 KM</span><span id="tc-turns">11 TURNS</span><span
-            class="tc-live"><i></i>LIVE 3D</span></div>
+        <div class="tc-meta"><span id="tc-len">2.34 KM</span><span id="tc-turns">11 TURNS</span></div>
       </div>
 
       <div class="panel">
@@ -58,7 +57,12 @@
           <span class="bs-key">ENTER</span>
         </button>
         <button id="btn-settings" class="btn settings-btn" type="button">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
           <span>SETTINGS</span>
         </button>
       </div>
@@ -73,6 +77,10 @@
         <button id="btn-settings-close" class="btn ghost close-btn" type="button">DONE</button>
       </div>
       <div class="settings-body">
+        <div class="row">
+          <label for="opt-name">DRIVER</label>
+          <input id="opt-name" class="name-input name-input-sm" type="text" maxlength="8" minlength="3" autocomplete="off" spellcheck="false" placeholder="3–8 CHARS">
+        </div>
         <div class="row">
           <label>MODE</label>
           <div class="seg" id="opt-mode"></div>
@@ -92,10 +100,6 @@
           <div class="seg" id="opt-theme"></div>
         </div>
         <div class="row">
-          <label>GEARBOX</label>
-          <div class="seg" id="opt-gearbox"></div>
-        </div>
-        <div class="row">
           <label>GRAPHICS</label>
           <div class="seg" id="opt-quality"></div>
         </div>
@@ -112,6 +116,19 @@
           <span>ADISOCIAL.VERCEL.APP</span>
           <span>APEX GT · WEBGL2</span>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ DRIVER NAME PROMPT -->
+  <div id="overlay-name" class="overlay hidden">
+    <div class="panel-modal name-panel">
+      <div class="pm-title">DRIVER NAME</div>
+      <div class="pm-sub">Enter 3 to 8 characters to race.</div>
+      <input id="input-player-name" class="name-input" type="text" maxlength="8" minlength="3" autocomplete="off" spellcheck="false" placeholder="NAME">
+      <div id="name-err" class="name-err hidden">Name must be 3–8 characters.</div>
+      <div class="pause-btns">
+        <button id="btn-name-save" class="btn primary" type="button">SAVE &amp; RACE</button>
       </div>
     </div>
   </div>
@@ -165,7 +182,11 @@
     <button id="hud-reset" class="hud-icon-btn mobile-only" title="Reset (R)">↺</button>
     <button id="hud-fs" class="hud-icon-btn mobile-only" title="Fullscreen">⛶</button>
     <button id="hud-cam" class="hud-icon-btn hud-cam-btn" type="button" title="Camera (C)" aria-label="Switch camera">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+        <circle cx="12" cy="13" r="4" />
+      </svg>
     </button>
   </div>
 
@@ -205,7 +226,6 @@
         <div><kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> STEER</div>
         <div><kbd>SPACE</kbd> HANDBRAKE</div>
         <div><kbd>SHIFT</kbd> BOOST</div>
-        <div><kbd>Q</kbd>/<kbd>E</kbd> SHIFT DOWN / UP</div>
         <div><kbd>C</kbd> CAMERA</div>
         <div><kbd>R</kbd> RESET TO TRACK</div>
       </div>

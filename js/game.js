@@ -4,11 +4,17 @@
   const { clamp, mod } = global.MathX;
   const { Vehicle, AIDriver, collideVehicles } = global.Physics;
   const STORE_KEY = 'apexgt_settings_v1';
-  const DEFAULTS = { mode: 'gp', laps: 3, difficulty: 'pro', theme: 'golden', gearbox: 'auto', quality: 'high', livery: 0, carModel: 0, muted: false, camMode: 'chase' };
+  const NAME_KEY = 'apexgt_player_name_v1';
+  const DEFAULTS = { mode: 'gp', laps: 3, difficulty: 'pro', theme: 'golden', gearbox: 'auto', quality: 'high', livery: 0, carModel: 0, muted: false, camMode: 'chase', playerName: '' };
   const FIXED_DT = 1 / 60;
   const COUNTDOWN = 3.6;
   const SHOWROOM_SLOT = 2;
   const AI_OFFSETS = [0.004, 0.001, -0.003, -0.007, -0.011];
+
+  function cleanPlayerName(raw) {
+    const cleaned = String(raw || '').toUpperCase().replace(/[^A-Z0-9_ -]/g, '').trim().slice(0, 8);
+    return cleaned.length >= 3 ? cleaned : '';
+  }
 
   function loadSettings() {
     const s = Object.assign({}, DEFAULTS);
@@ -20,12 +26,18 @@
         if ([2, 3, 5, 7].indexOf(+o.laps) >= 0) s.laps = +o.laps;
         if (['rookie', 'pro', 'ace'].indexOf(o.difficulty) >= 0) s.difficulty = o.difficulty;
         if (['golden', 'midday', 'twilight'].indexOf(o.theme) >= 0) s.theme = o.theme;
-        if (['auto', 'manual'].indexOf(o.gearbox) >= 0) s.gearbox = o.gearbox;
+        s.gearbox = 'auto';
         if (['high', 'ultra', '8k'].indexOf(o.quality) >= 0) s.quality = o.quality;
         if (o.livery >= 0 && o.livery < 8) s.livery = o.livery | 0;
         if (['chase', 'wide', 'hood', 'orbit'].indexOf(o.camMode) >= 0) s.camMode = o.camMode;
         if (o.carModel !== undefined && o.carModel >= 0 && o.carModel <= 3) s.carModel = o.carModel | 0;
+        if (o.playerName) s.playerName = cleanPlayerName(o.playerName);
         s.muted = !!o.muted;
+      }
+      const savedName = global.localStorage.getItem(NAME_KEY);
+      if (savedName) {
+        const valid = cleanPlayerName(savedName);
+        if (valid) s.playerName = valid;
       }
     } catch (e) { /* file:// storage can be unavailable — defaults are fine */ }
     return s;
@@ -61,6 +73,7 @@
 
       this.audio = new global.GameAudio();
       this.audio.muted = !!this.settings.muted;
+      if (this.settings.playerName) global.UI.CFG.player.name = this.settings.playerName;
 
       this.showroom = this._makeShowroom();
       this.renderState = {
@@ -129,10 +142,6 @@
         }
         if (code === 'KeyR') { this.resetPlayer(); return; }
         this.keys[code] = true;
-        if (this.race && this.race.state === 'racing' && !this.race.player.auto) {
-          if (code === 'KeyQ') this.race.player.shiftDown();
-          else if (code === 'KeyE') this.race.player.shiftUp();
-        }
       }
     }
 
@@ -155,6 +164,16 @@
       if (key === 'theme') this.renderState.theme = val;
       if (key === 'quality') this.renderState.quality = val;
       if (key === 'livery') { this.showroom.colorSet = val; }
+      if (key === 'playerName') {
+        const valid = cleanPlayerName(val);
+        this.settings.playerName = valid;
+        if (valid) {
+          global.UI.CFG.player.name = valid;
+          this.showroom.name = valid;
+          if (this.race && this.race.player) this.race.player.name = valid;
+          try { global.localStorage.setItem(NAME_KEY, valid); } catch (e) { /* ignore */ }
+        }
+      }
       if (key === 'carModel') {
         this.showroom.carModel = val;
         if (global.Physics && global.Physics.CAR_SPECS) this.showroom.spec = global.Physics.CAR_SPECS[val] || global.Physics.CAR_SPECS[0];
@@ -191,6 +210,10 @@
 
     startRace() {
       if (this.screen !== 'menu' || this._transitioning) return;
+      if (!this.settings.playerName || this.settings.playerName.length < 3) {
+        global.UI.promptPlayerName(this);
+        return;
+      }
       this.audio.init();
       this.fadeThrough(() => this.beginRace());
     }
@@ -235,7 +258,7 @@
       const diff = CFG.diffParams[s.difficulty] || CFG.diffParams.pro;
       const playerSlot = mode === 'gp' ? 5 : (mode === 'ta' ? 0 : 3);
       const aiSlots = mode === 'ta' ? [] : (mode === 'gp' ? [0, 1, 2, 3, 4] : [0, 1, 2, 4, 5]);
-      const driverAuto = s.gearbox === 'auto' || global.UI.isTouch;
+      const driverAuto = true;
 
       const makeCar = (info, slotIdx, colorSet, isPlayer, aiIndex, carModel) => {
         const slot = tr.grid[slotIdx];
@@ -658,6 +681,13 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
+
+  // Register local asset cache Service Worker on HTTP/HTTPS for smooth low-end & offline loads
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    global.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
 
   global.Game = Game;
 })(window);

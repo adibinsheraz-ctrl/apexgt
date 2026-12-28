@@ -22,7 +22,6 @@
       { id: 'midday', label: 'MIDDAY', pill: '13:15 MIDDAY SUN' },
       { id: 'twilight', label: 'TWILIGHT', pill: '21:40 TWILIGHT' }
     ],
-    gearboxes: [{ id: 'auto', label: 'AUTOMATIC' }, { id: 'manual', label: 'MANUAL' }],
     qualities: [{ id: 'high', label: 'HIGH' }, { id: 'ultra', label: 'ULTRA' }, { id: '8k', label: '8K ULTRA' }],
     qualityNotes: {
       high: '<b>HIGH</b> Native internal resolution · 2048 shadows · FXAA · tuned for smooth frame rates on integrated GPUs.',
@@ -39,7 +38,7 @@
       { name: 'HALL', team: 'NORTHSTAR', number: 16 },
       { name: 'MOREN', team: 'AURELIA', number: 63 }
     ],
-    player: { name: 'YOU', team: 'APEX FACTORY', number: 7 }
+    player: { name: 'DRIVER', team: 'APEX FACTORY', number: 7 }
   };
 
   const $ = id => document.getElementById(id);
@@ -136,7 +135,6 @@
       buildSeg('opt-laps', CFG.laps, 'laps', it => it.value);
       buildSeg('opt-difficulty', CFG.difficulties, 'difficulty');
       buildSeg('opt-theme', CFG.themes, 'theme');
-      buildSeg('opt-gearbox', CFG.gearboxes, 'gearbox');
       buildSeg('opt-quality', CFG.qualities, 'quality');
       // car model (4 unique silhouettes, physics & audio profiles)
       buildSeg('opt-carModel', [
@@ -160,6 +158,50 @@
       }
       const nm = document.createElement('span'); nm.className = 'liv-name'; nm.id = 'liv-name'; sw.appendChild(nm);
       this.els.livName = nm;
+
+      // driver name input inside settings
+      const optName = $('opt-name');
+      if (optName) {
+        optName.value = game.settings.playerName || '';
+        optName.addEventListener('change', () => {
+          const clean = optName.value.toUpperCase().replace(/[^A-Z0-9_ -]/g, '').trim().slice(0, 8);
+          if (clean.length >= 3) {
+            optName.value = clean;
+            game.setSetting('playerName', clean);
+          } else {
+            optName.value = game.settings.playerName || '';
+          }
+        });
+      }
+
+      // pre-race driver name prompt modal
+      const nameSaveBtn = $('btn-name-save');
+      const nameInput = $('input-player-name');
+      const nameErr = $('name-err');
+      const submitName = () => {
+        if (!nameInput) return;
+        const clean = nameInput.value.toUpperCase().replace(/[^A-Z0-9_ -]/g, '').trim().slice(0, 8);
+        if (clean.length < 3) {
+          if (nameErr) nameErr.classList.remove('hidden');
+          nameInput.focus();
+          return;
+        }
+        if (nameErr) nameErr.classList.add('hidden');
+        game.setSetting('playerName', clean);
+        if ($('overlay-name')) $('overlay-name').classList.add('hidden');
+        game.audio.ui();
+        game.startRace();
+      };
+      if (nameSaveBtn) nameSaveBtn.addEventListener('click', submitName);
+      if (nameInput) {
+        nameInput.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') { e.preventDefault(); submitName(); }
+        });
+        nameInput.addEventListener('input', () => {
+          if (nameErr && nameInput.value.trim().length >= 3) nameErr.classList.add('hidden');
+        });
+      }
 
       // settings folder toggle
       const settingsOverlay = $('overlay-settings');
@@ -286,8 +328,8 @@
       mark('opt-laps', s.mode === 'gp' ? s.laps : (s.mode === 'ta' ? 5 : -1));
       mark('opt-difficulty', s.mode === 'ta' ? -1 : s.difficulty);
       mark('opt-theme', s.theme);
-      mark('opt-gearbox', s.gearbox);
       mark('opt-quality', s.quality);
+      if ($('opt-name') && document.activeElement !== $('opt-name')) $('opt-name').value = s.playerName || '';
       mark('opt-carModel', s.carModel);
       const sw = $('opt-livery');
       if (sw) sw.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.value === String(s.livery)));
@@ -310,6 +352,17 @@
       else if (s.mode === 'ta') sub = 'TIME ATTACK · 5 LAPS · SOLO · ' + (carNames[s.carModel] || 'GT-R');
       else sub = 'PRACTICE · FREE RUNNING · 5 RIVALS · ' + (carNames[s.carModel] || 'GT-R');
       this.els.startSub.textContent = sub;
+    },
+
+    promptPlayerName(game) {
+      const ov = $('overlay-name');
+      const inp = $('input-player-name');
+      const err = $('name-err');
+      if (!ov || !inp) return;
+      inp.value = game.settings.playerName || '';
+      if (err) err.classList.add('hidden');
+      ov.classList.remove('hidden');
+      setTimeout(() => inp.focus(), 40);
     },
 
     // ---------------------------------------------------------------- loading & screens
@@ -395,7 +448,6 @@
           last = '+' + Math.max(0.001, r.totalTime - res.rows[0].totalTime).toFixed(3);
         }
         let tags = '';
-        if (r.isPlayer) tags += '<span class="r-tag gold">YOU</span>';
         if (best && r === best.driver) tags += '<span class="r-tag">FASTEST LAP</span>';
         html += '<tr class="' + (r.isPlayer ? 'r-me' : '') + '">' +
           '<td class="r-pos ' + posCls + '">' + (i + 1) + '</td>' +
