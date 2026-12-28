@@ -4,8 +4,8 @@
   const TAU = Math.PI * 2;
   const R = global.RProps;
   const BRANDS = [
-    { n: 'ADI SHERAZ', s: 'LEAD DEVELOPER', bg: ['#0b1018', '#152030'], fg: '#ffffff', ac: '#f4c150' },
-    { n: 'APEX LABS', s: 'ADIBINSHERAZ.COM', bg: ['#11141a', '#242a38'], fg: '#f4c150', ac: '#55dcff' },
+    { n: 'ADI BIN SHERAZ', s: '@ADIBINSHERAZ', bg: ['#0b1018', '#152030'], fg: '#ffffff', ac: '#f4c150' },
+    { n: 'ADISOCIAL', s: 'VERCEL.APP', bg: ['#11141a', '#242a38'], fg: '#f4c150', ac: '#55dcff' },
     { n: 'HELIX', s: 'TYRES', bg: ['#e0b000', '#ffd21f'], fg: '#141414', ac: '#141414' },
     { n: 'SOLARIS', s: 'PETROLEUM', bg: ['#0b3a24', '#17764a'], fg: '#f3f6e8', ac: '#ffd23f' },
     { n: 'KINETIC', s: 'AERO', bg: ['#e9e9e6', '#ffffff'], fg: '#101215', ac: '#e01b2e' },
