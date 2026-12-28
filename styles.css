@@ -46,11 +46,7 @@ button { font-family: var(--font-d); }
 
 /* ==== MENU ==== */
 #menu { display: flex; flex-direction: column; pointer-events: none; }
-.menu-left { width: 100%; height: auto; pointer-events: auto; overflow: hidden; padding: clamp(14px, 4vw, 32px) clamp(18px, 5vw, 44px) clamp(12px, 3vw, 18px); display: flex; flex-direction: column; gap: clamp(8px, 2vh, 16px); background: linear-gradient(90deg, rgba(4,6,10,.94) 0%, rgba(4,6,10,.85) 50%, rgba(4,6,10,.57) 80%, rgba(4,6,10,0) 100%); position: relative; }
-.menu-left::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: clamp(352px, 30vw, 448px); background: linear-gradient(90deg, rgba(4,6,10,.98) 0%, rgba(4,6,10,.90) 50%, rgba(4,6,10,.80) 80%, rgba(4,6,10,0) 100%); border-right: 1px solid rgba(255,255,255,.08); }
-@media (max-width: 759px) { .menu-left::before { display: none; } }
-@media (max-height: 690px) and (orientation: portrait) { .panel { max-height: 60vh !important; } }
-@media (max-height: 560px) and (orientation: portrait) { .panel { max-height: 50vh !important; } }
+.menu-left { width: 100%; height: auto; pointer-events: auto; overflow: hidden; padding: clamp(14px, 4vw, 32px) clamp(18px, 5vw, 44px) clamp(12px, 3vw, 18px); display: flex; flex-direction: column; gap: clamp(8px, 2vh, 16px); background: linear-gradient(90deg, rgba(4,6,10,.94) 0%, rgba(4,6,10,.85) 50%, rgba(4,6,10,.57) 80%, rgba(4,6,10,0) 100%); }
 .m-head { width: 100%; }
 .brand { font: 800 italic clamp(30px, 5vw, 52px)/.88 var(--font-d); letter-spacing: -.01em; display: flex; align-items: baseline; gap: .05em; margin-bottom: 8px; }
 .b-apex { color: #fff; text-shadow: 0 4px 20px rgba(0,0,0,.55); }
