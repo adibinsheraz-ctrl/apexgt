@@ -21,6 +21,8 @@
 html,
 body {
   height: 100%;
+  height: 100dvh;
+  width: 100%;
   margin: 0;
   background: #04060a;
   color: #eef1f5;
@@ -42,6 +44,7 @@ body::-webkit-scrollbar {
   inset: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   display: block;
   background: #04060a;
 }
@@ -527,19 +530,53 @@ button {
   border: 1px solid rgba(255, 255, 255, .07);
 }
 
-.dev-title {
-  font: 700 10px var(--font-d);
-  letter-spacing: .18em;
+.dev-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dev-name {
+  font: 700 11px var(--font-d);
+  letter-spacing: .16em;
+  color: rgba(255, 255, 255, .86);
+  text-decoration: none;
+  transition: color .12s ease;
+}
+
+.dev-name:hover {
   color: var(--gold);
 }
 
-.dev-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px 10px;
-  font: 600 9.5px var(--font-d);
-  letter-spacing: .1em;
-  color: rgba(255, 255, 255, .68);
+.dev-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dev-icon-link {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, .78);
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .1);
+  text-decoration: none;
+  transition: color .12s ease, border-color .12s ease, background .12s ease;
+}
+
+.dev-icon-link:hover {
+  color: #16110a;
+  background: var(--gold);
+  border-color: var(--gold);
+}
+
+.dev-icon-link svg {
+  display: block;
 }
 
 /* ==== DRIVER NAME PROMPT ==== */
@@ -1221,7 +1258,10 @@ body.touch .mobile-only {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   background: rgba(4, 6, 10, .78);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
@@ -1230,7 +1270,12 @@ body.touch .mobile-only {
 
 .panel-modal {
   width: 100%;
-  padding: 24px 26px;
+  max-height: 100%;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  margin: auto;
+  padding: 20px 22px;
   border-radius: 12px;
   background: #0b0e15;
   border: 1px solid var(--border);
@@ -1533,6 +1578,22 @@ body.touch.portrait-prompt #rotate-overlay {
 }
 
 /* ==== RESPONSIVE & MOBILE ANDROID-GAME MODE ==== */
+body.is-portrait #menu {
+  flex-direction: column;
+  overflow-y: auto;
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
+body.is-portrait .menu-left {
+  width: 100%;
+  height: auto;
+  justify-content: flex-start;
+  overflow: visible;
+  border-right: 0;
+  border-bottom: 1px solid var(--border);
+}
+
 @media (max-width: 860px) and (orientation: portrait) {
   #menu {
     flex-direction: column;
@@ -1627,6 +1688,86 @@ body.touch.portrait-prompt #rotate-overlay {
   .bs-sub {
     font-size: 8.5px;
     letter-spacing: .12em;
+  }
+
+  /* Compact popups in short landscape screens so every control stays visible & scrollable */
+  .panel-modal {
+    padding: 12px 16px;
+    border-radius: 10px;
+  }
+
+  .settings-panel {
+    max-width: min(560px, 94vw);
+    gap: 8px;
+  }
+
+  .settings-head .pm-title,
+  .pause-panel .pm-title,
+  .results-panel .pm-title,
+  .rotate-panel .pm-title {
+    font-size: 19px;
+  }
+
+  .settings-body {
+    gap: 6px;
+    padding: 8px 0;
+  }
+
+  .go-race-btn {
+    padding: 9px 14px;
+    font-size: 12px;
+  }
+
+  .pause-panel {
+    max-width: min(460px, 90vw);
+  }
+
+  .pause-panel .pm-sub {
+    margin-bottom: 10px;
+    font-size: 9.5px;
+  }
+
+  .pause-btns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .pause-btns .btn {
+    padding: 8px 10px;
+    font-size: 10.5px;
+  }
+
+  .pause-controls {
+    display: none;
+  }
+
+  .results-panel {
+    max-width: min(720px, 94vw);
+    gap: 8px;
+  }
+
+  .res-head {
+    margin-bottom: 8px;
+  }
+
+  .res-hero {
+    padding: 6px 12px;
+  }
+
+  .rh-pos {
+    font-size: 24px;
+  }
+
+  .res-table thead th,
+  .res-table tbody td {
+    padding: 6px 8px;
+    font-size: 11px;
+  }
+
+  .res-foot {
+    padding-top: 8px;
+    margin-top: 8px;
   }
 }
 
@@ -1732,6 +1873,18 @@ body.touch .tach-wrap {
 }
 
 @media (max-width: 560px) and (orientation: portrait) {
+  body.touch .hud-top {
+    top: calc(max(8px, env(safe-area-inset-top)) + 42px);
+  }
+
+  body.touch .hud-tl {
+    top: calc(max(8px, env(safe-area-inset-top)) + 42px);
+  }
+
+  body.touch .hud-bl {
+    top: calc(max(8px, env(safe-area-inset-top)) + 124px);
+  }
+
   body.touch .hud-br {
     left: auto;
     right: max(10px, env(safe-area-inset-right));

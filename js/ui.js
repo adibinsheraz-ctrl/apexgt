@@ -84,13 +84,34 @@
       }
     },
 
+    _isPortrait() {
+      if (global.visualViewport) return global.visualViewport.height > global.visualViewport.width;
+      return global.innerHeight > global.innerWidth;
+    },
+
+    _forceResizeSoon() {
+      const r = this.game && this.game.renderer;
+      if (!r) return;
+      global.requestAnimationFrame(() => r.resizeIfNeeded(true));
+      clearTimeout(this._oriTimer1);
+      clearTimeout(this._oriTimer2);
+      this._oriTimer1 = setTimeout(() => r.resizeIfNeeded(true), 160);
+      this._oriTimer2 = setTimeout(() => r.resizeIfNeeded(true), 380);
+    },
+
     _syncOrientation() {
-      if (!this.isTouch) return;
-      const portrait = global.innerHeight > global.innerWidth;
-      document.body.classList.toggle('portrait-prompt', portrait && !this._portraitDismissed);
-      if (this.game && this.game.renderer) {
-        global.requestAnimationFrame(() => this.game.renderer.resizeIfNeeded(true));
+      const portrait = this._isPortrait();
+      document.body.classList.toggle('is-portrait', portrait);
+      document.body.classList.toggle('is-landscape', !portrait);
+      // Clear dismissal when user switches back to landscape so future switches behave consistently
+      if (!portrait) this._portraitDismissed = false;
+      if (this.isTouch) {
+        const showPrompt = portrait && !this._portraitDismissed && this.game && this.game.screen === 'menu';
+        document.body.classList.toggle('portrait-prompt', !!showPrompt);
+      } else {
+        document.body.classList.remove('portrait-prompt');
       }
+      this._forceResizeSoon();
     },
 
     init(game) {
@@ -299,27 +320,23 @@
         });
       }
 
-      // unlock audio & trigger immersive fullscreen + landscape on mobile
+      // unlock audio on first user interaction
       document.addEventListener('pointerdown', () => { game.audio.init(); game.audio.resume(); }, { passive: true });
 
+      // Keep portrait/landscape layout, popups & WebGL canvas in sync on every device
+      global.addEventListener('resize', () => this._syncOrientation());
+      global.addEventListener('orientationchange', () => this._syncOrientation());
+      document.addEventListener('fullscreenchange', () => this._syncOrientation());
+      document.addEventListener('webkitfullscreenchange', () => this._syncOrientation());
+      if (global.screen && global.screen.orientation && global.screen.orientation.addEventListener) {
+        global.screen.orientation.addEventListener('change', () => this._syncOrientation());
+      }
+      if (global.visualViewport) {
+        global.visualViewport.addEventListener('resize', () => this._syncOrientation());
+      }
+      this._syncOrientation();
+
       if (this.isTouch) {
-        // Attempt orientation lock immediately (works in installed PWAs / some WebViews)
-        try {
-          if (global.screen && global.screen.orientation && global.screen.orientation.lock) {
-            global.screen.orientation.lock('landscape').catch(() => {});
-          }
-        } catch (e) { /* ignore */ }
-
-        const autoImmersive = () => {
-          this.requestLandscapeFullscreen();
-        };
-        document.addEventListener('touchend', autoImmersive, { once: true, passive: true });
-        document.addEventListener('pointerup', autoImmersive, { once: true, passive: true });
-
-        global.addEventListener('resize', () => this._syncOrientation());
-        global.addEventListener('orientationchange', () => setTimeout(() => this._syncOrientation(), 120));
-        this._syncOrientation();
-
         // ---- multi-touch controls with pointer capture (no dropped/stuck inputs)
         const t = this.els.touch;
         t.querySelectorAll('[data-touch]').forEach(btn => {
@@ -431,12 +448,15 @@
       this.els.touch.classList.add('hidden');
       if ($('overlay-settings')) $('overlay-settings').classList.add('hidden');
       HUD.setLights(0, false, false); HUD.flashGo(false);
+      this._syncOrientation();
     },
     showRace() {
       this.els.menu.classList.add('hidden'); this.els.hud.classList.remove('hidden');
       this.els.pause.classList.add('hidden'); this.els.results.classList.add('hidden');
       if ($('overlay-settings')) $('overlay-settings').classList.add('hidden');
+      document.body.classList.remove('portrait-prompt');
       this.els.touch.classList.toggle('hidden', !this.isTouch);
+      this._forceResizeSoon();
     },
     setPaused(show, game) {
       this.els.pause.classList.toggle('hidden', !show);

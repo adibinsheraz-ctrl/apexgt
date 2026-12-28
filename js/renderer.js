@@ -532,15 +532,21 @@
         const ca = Math.cos(ang), sa = Math.sin(ang);
         let r, hgt, offs;
         if (isMenu) {
-          // adaptive showroom framing: keep the whole car clear of the setup panel at any window size
+          // adaptive showroom framing: works cleanly in both landscape and portrait
           const cw = this.cssW || 1600, chh = this.cssH || 900, cAsp = cw / Math.max(1, chh);
           const tV = Math.tan(35 * Math.PI / 360);
-          const leftFrac = cw < 980 ? 0.578 : (cw < 1200 ? 0.525 : 0.475);
-          const rightFrac = cw < 980 ? 0.962 : 0.935;
-          const cxN = (leftFrac + rightFrac) - 1, hwN = (rightFrac - leftFrac);
-          r = clamp(2.72 / (hwN * tV * cAsp), 7.6, 14.2);
-          hgt = 1.12 + r * 0.082 + 0.09 * Math.sin(ang * 0.7 + 0.4);
-          offs = cxN * r * tV * cAsp * (state.menuOffset !== undefined ? state.menuOffset : 1);
+          if (cAsp < 1.05) {
+            r = clamp(3.1 / (0.86 * tV * cAsp), 8.2, 16.5);
+            hgt = 1.45 + r * 0.095 + 0.08 * Math.sin(ang * 0.7 + 0.4);
+            offs = 0;
+          } else {
+            const leftFrac = cw < 980 ? 0.578 : (cw < 1200 ? 0.525 : 0.475);
+            const rightFrac = cw < 980 ? 0.962 : 0.935;
+            const cxN = (leftFrac + rightFrac) - 1, hwN = (rightFrac - leftFrac);
+            r = clamp(2.72 / (hwN * tV * cAsp), 7.6, 14.2);
+            hgt = 1.12 + r * 0.082 + 0.09 * Math.sin(ang * 0.7 + 0.4);
+            offs = cxN * r * tV * cAsp * (state.menuOffset !== undefined ? state.menuOffset : 1);
+          }
         } else {
           r = 7.8; hgt = 2.35; offs = 0;
         }
