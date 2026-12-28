@@ -28,7 +28,7 @@
       ultra: '<b>ULTRA</b> 1.5× supersampling up to 4K · 3072 shadow map · full bloom chain & particle FX.',
       '8k': '<b>8K ULTRA</b> 2× SSAA target up to 7680 px wide · 4096 shadows · full FX. HDR supersampling — needs a high-end GPU.'
     },
-    liveryNames: ['ROSSO', 'BLU', 'GIALLO', 'VERDE', 'ARANCIO', 'BIANCO', 'VIOLA', 'NERO'],
+    liveryNames: ['STRIPE', 'FLAME', 'SPLINTER', 'CHEVRON', 'SUNBURST', 'CAMO', 'LIGHTNING', 'SWOOSH'],
     cams: ['chase', 'wide', 'hood', 'orbit'],
     camLabels: { chase: 'CHASE', wide: 'WIDE', hood: 'HOOD', orbit: 'ORBIT' },
     roster: [
@@ -144,7 +144,7 @@
         { id: 3, label: 'HYPERION' }
       ], 'carModel');
 
-      // liveries
+      // liveries (each index has its own procedural tattoo / graphic design in carFS)
       const sw = $('opt-livery'); sw.innerHTML = '';
       const LIV = global.RCar.LIVERIES;
       for (let i = 0; i < LIV.length; i++) {
@@ -153,6 +153,17 @@
         b.title = CFG.liveryNames[i] || ('LIVERY ' + (i + 1));
         b.style.background = LIV[i].a;
         b.style.boxShadow = 'inset 0 -5px 0 ' + LIV[i].b + ', inset 0 2px 0 ' + LIV[i].c;
+        const markStyle = [
+          'inset 4px 0 0 ' + LIV[i].b + ', inset -4px 0 0 ' + LIV[i].b,
+          'inset 0 -6px 0 ' + LIV[i].b + ', inset 0 -9px 0 ' + LIV[i].c,
+          'inset -9px -9px 0 ' + LIV[i].b + ', inset 0 3px 0 ' + LIV[i].c,
+          'inset 0 6px 0 ' + LIV[i].b + ', inset 0 -4px 0 ' + LIV[i].c,
+          'inset 0 0 0 4px ' + LIV[i].b + ', inset 0 0 0 6px ' + LIV[i].c,
+          'inset 8px 8px 0 ' + LIV[i].b + ', inset -4px -4px 0 ' + LIV[i].c,
+          'inset 3px 0 0 ' + LIV[i].c + ', inset -6px -4px 0 ' + LIV[i].b,
+          'inset 0 -3px 0 ' + LIV[i].b + ', inset 0 3px 0 ' + LIV[i].c
+        ][i] || '';
+        b.style.boxShadow = markStyle;
         b.addEventListener('click', () => { game.audio.ui(); game.setSetting('livery', i); });
         sw.appendChild(b);
       }

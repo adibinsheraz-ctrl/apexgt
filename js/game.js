@@ -148,12 +148,14 @@
     inputForPlayer() {
       const k = this.keys, t = this.touch;
       const left = k.KeyA || k.ArrowLeft || t.left, right = k.KeyD || k.ArrowRight || t.right;
+      const boost = !!(k.ShiftLeft || k.ShiftRight || t.boost);
       return {
         steer: (right ? 1 : 0) - (left ? 1 : 0),
-        throttle: (k.KeyW || k.ArrowUp || t.throttle) ? 1 : 0,
+        // Boost automatically engages full forward throttle — no need to hold Gas
+        throttle: (k.KeyW || k.ArrowUp || t.throttle || boost) ? 1 : 0,
         brake: (k.KeyS || k.ArrowDown || t.brake) ? 1 : 0,
         handbrake: !!(k.Space || t.handbrake),
-        boost: !!(k.ShiftLeft || k.ShiftRight || t.boost)
+        boost
       };
     }
 
@@ -552,7 +554,7 @@
         s = { active: true, menu: true, carModel: this.settings.carModel, rpm: 980 + Math.sin(this.time * 1.4) * 35, throttle: 0, speed: 0, slip: 0, off: false, onKerb: 0, boosting: false, gear: 1 };
       } else if (this.race) {
         const r = this.race, c = r.player, k = this.keys, t = this.touch;
-        const thrIn = (k.KeyW || k.ArrowUp || t.throttle) ? 1 : 0;
+        const thrIn = (k.KeyW || k.ArrowUp || t.throttle || k.ShiftLeft || k.ShiftRight || t.boost) ? 1 : 0;
         const paused = this.paused;
         let rpm = c.rpm, thr = c.throttleOut || 0, spd = Math.abs(c.speed || 0), slip = Math.max((c.wheelSpin || 0) * 0.9, Math.abs(c.slipAngleR || 0) * 3.4);
         let off = !!c.offTrack, boosting = !!c.boosting;

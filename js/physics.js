@@ -136,19 +136,20 @@
       const h = dt / steps;
       const speedNow = Math.hypot(this.vx, this.vz);
       const steerTarget = clamp(input.steer || 0, -1, 1);
-      // Speed-sensitive steering response: agile at low speed, silky and planted at high speed
+      // Quick, crisp speed-sensitive steering response
       const highSpd = clamp(speedNow / 75, 0, 1);
-      const turnIn = lerp(8.8, 5.2, highSpd);
-      const selfCenter = lerp(11.5, 13.5, highSpd);
+      const turnIn = lerp(14.5, 10.2, highSpd);
+      const selfCenter = lerp(17.0, 19.0, highSpd);
       const rate = Math.abs(steerTarget) > Math.abs(this.steerNorm) ? turnIn : selfCenter;
       this.steerNorm = damp(this.steerNorm, steerTarget, rate, dt);
       if (Math.abs(this.steerNorm) < 0.002 && steerTarget === 0) this.steerNorm = 0;
 
-      // Progressive pedal modulation (eliminates harsh digital 0->1 jolts)
-      const thrIn = clamp(input.throttle || 0, 0, 1);
+      // Boost alone acts as full throttle so tapping BOOST moves the car forward immediately
+      const boostOn = !!input.boost;
+      const thrIn = clamp((boostOn ? 1 : input.throttle) || 0, 0, 1);
       const brkIn = clamp(input.brake || 0, 0, 1);
-      this.throttleOut = damp(this.throttleOut || 0, thrIn, thrIn > this.throttleOut ? 11.5 : 14.0, dt);
-      this.brakeOut = damp(this.brakeOut || 0, brkIn, brkIn > this.brakeOut ? 14.0 : 16.0, dt);
+      this.throttleOut = damp(this.throttleOut || 0, thrIn, thrIn > this.throttleOut ? 15.0 : 16.0, dt);
+      this.brakeOut = damp(this.brakeOut || 0, brkIn, brkIn > this.brakeOut ? 16.0 : 18.0, dt);
       if (this.throttleOut < 0.004 && thrIn === 0) this.throttleOut = 0;
       if (this.brakeOut < 0.004 && brkIn === 0) this.brakeOut = 0;
       this.braking = this.brakeOut > 0.08 && this.vLong > 0.8;
@@ -156,10 +157,10 @@
 
       const smoothInput = {
         steer: input.steer,
-        throttle: this.throttleOut,
+        throttle: boostOn ? Math.max(this.throttleOut, 0.9) : this.throttleOut,
         brake: this.brakeOut,
         handbrake: !!input.handbrake,
-        boost: !!input.boost
+        boost: boostOn
       };
       for (let i = 0; i < steps; i++) this._step(h, smoothInput);
       // output controls reflected back for audio/visuals
@@ -209,10 +210,10 @@
       let vLat = this.vx * rx + this.vz * rz;
       const speed = Math.hypot(this.vx, this.vz);
 
-      // --- steering angle ----------------------------------------------------
+      // --- steering angle (quick turn-in) ------------------------------------
       const maxSteer = this.maxSteerAt(speed);
       const targetSteer = this.steerNorm * maxSteer;
-      this.steer = damp(this.steer, targetSteer, 16, dt);
+      this.steer = damp(this.steer, targetSteer, 24, dt);
       const steer = this.steer;
 
       // --- gearbox logic -----------------------------------------------------
@@ -266,10 +267,13 @@
       this.rpm = damp(this.rpm, rpmTarget, sp.electric ? 28 : 22, dt);
       const rpmForTorque = clamp(rpmTarget, 700, maxRpm + 300);
 
-      // boost
-      const canBoost = boostBtn && this.boost > 0.015 && driveThrottle > 0.15 && gNow > 0 && speed > 2 && this.shiftTimer <= 0;
+      // boost (tapping boost automatically launches & drives forward even without Gas)
+      const canBoost = boostBtn && this.boost > 0.015 && gNow > 0 && this.shiftTimer <= 0;
       this.boosting = canBoost;
-      if (canBoost) this.boost = Math.max(0, this.boost - 0.235 * dt);
+      if (canBoost) {
+        driveThrottle = 1;
+        this.boost = Math.max(0, this.boost - 0.235 * dt);
+      }
 
       // --- engine force (smooth dual-clutch shift torque cut) ----------------
       let driveForce = 0;
@@ -424,7 +428,52 @@
       this.axSmooth = damp(this.axSmooth, clamp(ax, -32, 22), 9, dt);
       this.aySmooth = damp(this.aySmooth, clamp(ay, -38, 38), 9, dt);
 
-      // --- barrier collision --------------------------------------------------
+      // --- zero-crash lane keep / soft barrier guard (player) ----------------
+      if (!this.isAI) {
+        const edgeStart = tr.halfWidth + 0.35;
+        const safeMax = tr.wallOffset - 2.35;
+        const absLat = Math.abs(proj.lat);
+        if (absLat > edgeStart && speed > 1.5) {
+          const side = Math.sign(proj.lat);
+          const nx = -side * proj.rx, nz = -side * proj.rz;
+          const kEdge = clamp((absLat - edgeStart) / Math.max(safeMax - edgeStart, 1.0), 0, 1);
+          // Smoothly guide velocity inward and align nose with track tangent so you never crash into walls
+          const vnOut = -(this.vx * nx + this.vz * nz);
+          if (vnOut > 0) {
+            const redirect = vnOut * (0.35 + 0.65 * kEdge * kEdge);
+            this.vx += nx * redirect;
+            this.vz += nz * redirect;
+          }
+          // Gentle centering push back inside the asphalt corridor
+          const push = (2.6 + 10.5 * kEdge * kEdge) * dt;
+          this.x += nx * push;
+          this.z += nz * push;
+          // Smooth heading correction along circuit direction
+          const fwdDotTang = Math.cos(this.heading) * proj.tx + Math.sin(this.heading) * proj.tz;
+          const tangH = Math.atan2(proj.tz * (fwdDotTang >= 0 ? 1 : -1), proj.tx * (fwdDotTang >= 0 ? 1 : -1));
+          const dAng = angleDiff(this.heading, tangH);
+          const intoWall = side * Math.sin(this.heading - proj.heading) > -0.05;
+          if (intoWall && Math.abs(dAng) > 0.03) {
+            this.heading -= dAng * Math.min(1, dt * (3.5 + 9.0 * kEdge));
+            this.yawRate *= Math.exp(-(2.5 + 6.0 * kEdge) * dt);
+          }
+        }
+        // Hard inner cushion prevents ever touching the physical side barrier
+        if (absLat > safeMax) {
+          const side = Math.sign(proj.lat);
+          const nx = -side * proj.rx, nz = -side * proj.rz;
+          this.x += nx * (absLat - safeMax);
+          this.z += nz * (absLat - safeMax);
+          const vn = this.vx * nx + this.vz * nz;
+          if (vn < 0) {
+            this.vx -= vn * nx;
+            this.vz -= vn * nz;
+          }
+          this.wallImpact = 0;
+        }
+      }
+
+      // --- barrier collision (fallback / AI) ---------------------------------
       const wallLimit = tr.wallOffset - 1.02;
       if (Math.abs(proj.lat) > wallLimit) {
         const side = Math.sign(proj.lat);

@@ -905,6 +905,7 @@ uniform float uCarNight;
 uniform float uShadowStrength;
 uniform float uCarImpact;
 uniform float uWetness;
+uniform int uLiveryId;
 
 in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec2 vUV;
 out vec4 fragColor;
@@ -942,18 +943,85 @@ void main(){
     vec3 env = groundBounce(reflect(-V, Np), skyGradient(reflect(-V, Np)));
     vec3 albedo = uPaintA;
     if (uMatId == 0) {
-      float ax = abs(vLocal.x);
-      float stripe = smoothstep(0.180, 0.170, ax) * smoothstep(0.058, 0.068, ax);
-      float pin = smoothstep(0.215, 0.205, ax) * smoothstep(0.192, 0.200, ax);
-      albedo = mix(albedo, uPaintB, clamp(stripe, 0.0, 1.0));
-      albedo = mix(albedo, uPaintC, clamp(pin, 0.0, 1.0) * 0.92);
+      float lx = vLocal.x;
+      float ax = abs(lx);
+      float ly = vLocal.y;
+      float lz = vLocal.z;
+      float sideW = smoothstep(0.32, 0.58, abs(N.x));
+      if (uLiveryId == 0) {
+        // 0: Classic Twin Racing Stripe + pinstripe
+        float stripe = smoothstep(0.19, 0.175, ax) * smoothstep(0.055, 0.068, ax);
+        float pin = smoothstep(0.228, 0.218, ax) * smoothstep(0.200, 0.210, ax);
+        albedo = mix(albedo, uPaintB, clamp(stripe, 0.0, 1.0));
+        albedo = mix(albedo, uPaintC, clamp(pin, 0.0, 1.0) * 0.95);
+      } else if (uLiveryId == 1) {
+        // 1: Tribal Tattoo Flames sweeping back from nose across hood & sides
+        float wave = sin(lz * 3.8 + ax * 4.5) * 0.14 + sin(lz * 8.2 - ly * 5.0) * 0.06;
+        float sideFlame = smoothstep(0.46, 0.42, abs(ly - 0.46 - wave)) * smoothstep(1.9, -1.6, lz) * sideW;
+        float tongue = smoothstep(0.16, 0.11, abs(ax - (0.36 + (lz + 1.8) * 0.18 + wave * 0.6))) * smoothstep(0.8, -2.0, lz);
+        float inner = smoothstep(0.09, 0.05, abs(ax - (0.36 + (lz + 1.8) * 0.18 + wave * 0.6))) * smoothstep(0.4, -2.0, lz);
+        albedo = mix(albedo, uPaintB, clamp(max(sideFlame, tongue), 0.0, 1.0));
+        albedo = mix(albedo, uPaintC, clamp(inner + smoothstep(0.26, 0.22, abs(ly - 0.46 - wave * 1.1)) * smoothstep(1.3, -1.2, lz) * sideW, 0.0, 1.0) * 0.9);
+      } else if (uLiveryId == 2) {
+        // 2: GT3 Diagonal Color-Block Split & Speed Slashes
+        float d1 = lz * 0.72 + ax * 0.95 + ly * 0.55;
+        float block = smoothstep(0.68, 0.72, d1);
+        float slashA = smoothstep(0.11, 0.08, abs(d1 - 0.34));
+        float slashB = smoothstep(0.055, 0.035, abs(d1 - 0.08));
+        albedo = mix(albedo, uPaintB, block);
+        albedo = mix(albedo, uPaintC, clamp(slashA + slashB, 0.0, 1.0));
+      } else if (uLiveryId == 3) {
+        // 3: Racing Chevrons (stacked forward-pointing V-arrows)
+        float vCoord = lz - ax * 1.65;
+        float chev = step(0.55, fract(vCoord * 0.85)) * smoothstep(0.95, 0.18, ax);
+        float thinV = smoothstep(0.06, 0.03, abs(fract(vCoord * 0.85) - 0.45)) * smoothstep(0.95, 0.18, ax);
+        albedo = mix(albedo, uPaintB, chev * 0.95);
+        albedo = mix(albedo, uPaintC, thinV);
+        float sideSpear = smoothstep(0.12, 0.09, abs(ly - 0.42 + lz * 0.07)) * sideW;
+        albedo = mix(albedo, uPaintC, sideSpear * 0.85);
+      } else if (uLiveryId == 4) {
+        // 4: Radial Burst / Rising Sun Tattoo emanating from front-side emblem
+        vec2 c = vec2(lz + 0.55, ly - 0.42);
+        float ang = atan(c.y, c.x);
+        float rays = step(0.0, sin(ang * 10.0)) * smoothstep(2.4, 0.25, length(c)) * sideW;
+        float hoodRay = step(0.0, sin(atan(lz + 1.15, ax) * 9.0)) * (1.0 - sideW) * smoothstep(2.2, 0.2, length(vec2(lz + 1.15, ax)));
+        float core = smoothstep(0.32, 0.28, length(c)) * sideW;
+        albedo = mix(albedo, uPaintB, clamp(rays + hoodRay, 0.0, 1.0) * 0.92);
+        albedo = mix(albedo, uPaintC, core);
+      } else if (uLiveryId == 5) {
+        // 5: Geometric Splinter Camo Tattoo
+        vec2 p1 = vec2(lz * 1.4 + lx * 0.6, lx * 1.8 - ly * 1.3);
+        vec2 p2 = vec2(lz * 2.1 - lx * 1.1, ly * 2.2 + lz * 0.8);
+        float s1 = step(0.54, vnoise(floor(p1 * 2.2) * 0.95 + fract(p1 * 2.2) * 0.25));
+        float s2 = step(0.68, vnoise(floor(p2 * 2.6) * 1.15));
+        float edgeC = smoothstep(0.04, 0.0, abs(fract(p1.x * 1.1 + p1.y * 0.8) - 0.5));
+        albedo = mix(albedo, uPaintB, s1 * 0.92);
+        albedo = mix(albedo, uPaintC, clamp(s2 * 0.95 + edgeC * 0.45, 0.0, 1.0));
+      } else if (uLiveryId == 6) {
+        // 6: Jagged Lightning / Dragon-Claw Tattoo streaks
+        float zig = abs(fract(lz * 2.4 + sin(lz * 5.0) * 0.2) - 0.5) * 0.34;
+        float boltA = smoothstep(0.055, 0.025, abs(ax - 0.28 - zig));
+        float boltB = smoothstep(0.045, 0.020, abs(ax - 0.52 + zig * 0.8));
+        float sideBolt = smoothstep(0.06, 0.025, abs(ly - 0.48 - zig * 0.9)) * sideW;
+        float clawGlow = smoothstep(0.14, 0.04, abs(ly - 0.48 - zig * 0.9)) * sideW;
+        albedo = mix(albedo, uPaintB, clamp(clawGlow + boltB, 0.0, 1.0) * 0.85);
+        albedo = mix(albedo, uPaintC, clamp(boltA + sideBolt, 0.0, 1.0));
+      } else {
+        // 7: Luxury Crest & Sweeping Gold Tattoo Swoosh
+        float swoosh = smoothstep(0.06, 0.03, abs(ly - (0.34 + 0.22 * sin(lz * 1.15 + 0.5)))) * sideW;
+        float swoosh2 = smoothstep(0.03, 0.015, abs(ly - (0.43 + 0.22 * sin(lz * 1.15 + 0.5)))) * sideW;
+        float spine = smoothstep(0.045, 0.028, ax);
+        float collar = smoothstep(0.05, 0.025, abs(lz + 0.95 - ax * 1.1));
+        albedo = mix(albedo, uPaintB, clamp(swoosh + spine + collar, 0.0, 1.0));
+        albedo = mix(albedo, uPaintC, swoosh2);
+      }
       // dark hood vents (two slots)
       float vent = smoothstep(0.26, 0.31, ax) * (1.0 - smoothstep(0.52, 0.57, ax))
-                 * smoothstep(-1.86, -1.80, vLocal.z) * (1.0 - smoothstep(-1.38, -1.32, vLocal.z))
-                 * smoothstep(0.60, 0.72, vLocal.y);
+                 * smoothstep(-1.86, -1.80, lz) * (1.0 - smoothstep(-1.38, -1.32, lz))
+                 * smoothstep(0.60, 0.72, ly);
       albedo = mix(albedo, vec3(0.015, 0.016, 0.02), clamp(vent, 0.0, 1.0));
       // subtle darker boot / engine cover panel
-      float rearDeck = smoothstep(1.36, 1.48, vLocal.z) * smoothstep(0.76, 0.84, vLocal.y) * (1.0 - smoothstep(0.42, 0.50, ax));
+      float rearDeck = smoothstep(1.36, 1.48, lz) * smoothstep(0.76, 0.84, ly) * (1.0 - smoothstep(0.42, 0.50, ax));
       albedo *= 1.0 - 0.10 * rearDeck;
     } else {
       albedo = uPaintC;

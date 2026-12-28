@@ -1151,9 +1151,9 @@ body.touch .mobile-only {
 }
 
 .tsteer {
-  width: clamp(66px, 16vh, 80px);
-  height: clamp(66px, 16vh, 80px);
-  font-size: 20px;
+  width: clamp(82px, 21vh, 102px);
+  height: clamp(82px, 21vh, 102px);
+  font-size: 24px;
 }
 
 .tgas {
@@ -1736,9 +1736,9 @@ body.touch .tach-wrap {
   }
 
   .tsteer {
-    width: 56px;
-    height: 56px;
-    font-size: 16px;
+    width: 72px;
+    height: 72px;
+    font-size: 20px;
   }
 
   .tgas {

@@ -22,7 +22,7 @@
     [0.22, 0.23, 0.26], [0.56, 0.57, 0.60], [0.66, 0.55, 0.32], [0.60, 0.46, 0.22]
   ];
   const SAMPLERS = new Set(['uAtlas', 'uShadowMap', 'uScene', 'uBloom', 'uTex', 'uLow', 'uBase', 'uPbr', 'uRefl', 'uRays', 'uLUT']);
-  const INTS = new Set(['uMode', 'uMatId']);
+  const INTS = new Set(['uMode', 'uMatId', 'uLiveryId']);
   // texture units
   const TU_ATLAS = 0, TU_SHADOW = 1, TU_REFL = 2, TU_PBR = 3, TU_RAYS = 4, TU_LUT = 5;
   const IDENT = M4.identity();
@@ -990,12 +990,13 @@
       for (let ci = 0; ci < cars.length; ci++) {
         const car = cars[ci];
         const cm = this.carMeshes[car.carModel | 0] || this.car;
-        const liv = LIV[((car.colorSet | 0) % LIV.length + LIV.length) % LIV.length];
+        const livIdx = ((car.colorSet | 0) % LIV.length + LIV.length) % LIV.length;
+        const liv = LIV[livIdx];
         const metal = METALS[((car.colorSet | 0) % METALS.length + METALS.length) % METALS.length];
         const brake = clamp(0.42 + (car.brakeOut || 0) * 2.4 + (car.braking ? 0.5 : 0), 0.35, 3.4);
         const head = th.headLight * (car.isPlayer ? 1.15 : 1.0);
         cp.uPaintA = liv.a; cp.uPaintB = liv.b; cp.uPaintC = liv.c; cp.uMetalColor = metal;
-        cp.uBrakeLight = brake; cp.uHeadLight = head;
+        cp.uBrakeLight = brake; cp.uHeadLight = head; cp.uLiveryId = livIdx;
         this._setU(p, cp);
         const base = this._carBase(car);
         const body = this._carBody(car);
