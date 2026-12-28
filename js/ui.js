@@ -138,11 +138,12 @@
       buildSeg('opt-theme', CFG.themes, 'theme');
       buildSeg('opt-gearbox', CFG.gearboxes, 'gearbox');
       buildSeg('opt-quality', CFG.qualities, 'quality');
-      // car model
+      // car model (4 unique silhouettes, physics & audio profiles)
       buildSeg('opt-carModel', [
-        { id: 0, label: 'SUPERCAR' },
-        { id: 1, label: 'SPORTS' },
-        { id: 2, label: 'MUSCLE' }
+        { id: 0, label: 'GT-R' },
+        { id: 1, label: 'VORTEX' },
+        { id: 2, label: 'TITAN' },
+        { id: 3, label: 'HYPERION' }
       ], 'carModel');
 
       // liveries
@@ -160,6 +161,29 @@
       const nm = document.createElement('span'); nm.className = 'liv-name'; nm.id = 'liv-name'; sw.appendChild(nm);
       this.els.livName = nm;
 
+      // settings folder toggle
+      const settingsOverlay = $('overlay-settings');
+      if ($('btn-settings') && settingsOverlay) {
+        $('btn-settings').addEventListener('click', () => {
+          game.audio.ui();
+          settingsOverlay.classList.remove('hidden');
+        });
+      }
+      if ($('btn-settings-close') && settingsOverlay) {
+        $('btn-settings-close').addEventListener('click', () => {
+          game.audio.ui();
+          settingsOverlay.classList.add('hidden');
+        });
+      }
+      if (settingsOverlay) {
+        settingsOverlay.addEventListener('click', (e) => {
+          if (e.target === settingsOverlay) {
+            game.audio.ui();
+            settingsOverlay.classList.add('hidden');
+          }
+        });
+      }
+
       // ---- button bindings
       this.els.startBtn.addEventListener('click', () => {
         if (this.isTouch) this.requestLandscapeFullscreen();
@@ -169,7 +193,7 @@
       $('hud-mute').addEventListener('click', () => game.toggleMute());
       if ($('hud-reset')) $('hud-reset').addEventListener('click', () => { game.audio.ui(); game.resetPlayer(); });
       if ($('hud-fs')) $('hud-fs').addEventListener('click', () => { game.audio.ui(); this.requestLandscapeFullscreen(); });
-      if ($('hud-cam') && this.isTouch) $('hud-cam').addEventListener('click', () => { game.audio.ui(); game.toggleCamera(); });
+      if ($('hud-cam')) $('hud-cam').addEventListener('click', () => { game.audio.ui(); game.toggleCamera(); });
       $('btn-resume').addEventListener('click', () => { game.audio.ui(); game.togglePause(false); });
       $('btn-restart').addEventListener('click', () => {
         if (this.isTouch) this.requestLandscapeFullscreen();
@@ -274,10 +298,17 @@
       const th = CFG.themes.find(t => t.id === s.theme) || CFG.themes[0];
       if (this.els.pill) this.els.pill.innerHTML = 'RIVIERA COAST <i>·</i> ' + th.pill;
       let sub;
-      const carNames = ['SUPERCAR', 'SPORTS', 'MUSCLE'];
-      if (s.mode === 'gp') sub = 'GRAND PRIX · ' + s.laps + ' LAPS · 6 CARS · ' + s.difficulty.toUpperCase() + ' · ' + carNames[s.carModel] || 'Car ' + s.carModel;
-      else if (s.mode === 'ta') sub = 'TIME ATTACK · 5 LAPS · SOLO · ' + th.label;
-      else sub = 'PRACTICE · FREE RUNNING · 5 RIVALS · ' + th.label;
+      const carNames = ['APEX GT-R', 'VORTEX RS', 'TITAN V8', 'HYPERION E-GT'];
+      const carTags = [
+        'TWIN-TURBO V8 · 690 BHP · ACTIVE AERO',
+        '9000 RPM V10 · 640 BHP · ULTRA-LIGHT',
+        'SUPERCHARGED V8 · 780 BHP · DRIFT TORQUE',
+        'TRI-MOTOR AWD · 860 BHP · REGEN BOOST'
+      ];
+      if ($('car-spec-line')) $('car-spec-line').textContent = carTags[s.carModel] || carTags[0];
+      if (s.mode === 'gp') sub = 'GRAND PRIX · ' + s.laps + ' LAPS · 6 CARS · ' + s.difficulty.toUpperCase() + ' · ' + (carNames[s.carModel] || 'GT-R');
+      else if (s.mode === 'ta') sub = 'TIME ATTACK · 5 LAPS · SOLO · ' + (carNames[s.carModel] || 'GT-R');
+      else sub = 'PRACTICE · FREE RUNNING · 5 RIVALS · ' + (carNames[s.carModel] || 'GT-R');
       this.els.startSub.textContent = sub;
     },
 

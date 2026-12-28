@@ -24,7 +24,7 @@
         if (['high', 'ultra', '8k'].indexOf(o.quality) >= 0) s.quality = o.quality;
         if (o.livery >= 0 && o.livery < 8) s.livery = o.livery | 0;
         if (['chase', 'wide', 'hood', 'orbit'].indexOf(o.camMode) >= 0) s.camMode = o.camMode;
-        if (o.carModel !== undefined && o.carModel >= 0 && o.carModel <= 2) s.carModel = o.carModel | 0;
+        if (o.carModel !== undefined && o.carModel >= 0 && o.carModel <= 3) s.carModel = o.carModel | 0;
         s.muted = !!o.muted;
       }
     } catch (e) { /* file:// storage can be unavailable — defaults are fine */ }
@@ -79,6 +79,7 @@
       const P = global.UI.CFG.player;
       const car = new Vehicle(this.track, {
         name: P.name, team: P.team, isPlayer: true, number: P.number, colorSet: this.settings.livery,
+        carModel: this.settings.carModel,
         start: { x: slot.x, z: slot.z, heading: slot.heading }
       });
       car.isAI = false;
@@ -154,6 +155,11 @@
       if (key === 'theme') this.renderState.theme = val;
       if (key === 'quality') this.renderState.quality = val;
       if (key === 'livery') { this.showroom.colorSet = val; }
+      if (key === 'carModel') {
+        this.showroom.carModel = val;
+        if (global.Physics && global.Physics.CAR_SPECS) this.showroom.spec = global.Physics.CAR_SPECS[val] || global.Physics.CAR_SPECS[0];
+        this.audio.carModel = val;
+      }
       this.saveSettings();
       global.UI.syncSettings(this.settings);
     }
@@ -205,6 +211,7 @@
       this.keys = {}; this.touch = {};
       const s = this.settings, rs = this.renderState;
       this.showroom.colorSet = s.livery;
+      this.showroom.carModel = s.carModel;
       rs.menu = true; rs.player = this.showroom; rs.cars = [this.showroom];
       rs.camMode = 'chase'; rs.orbitAngle = 0.72; rs.lights.on = 0; rs.lights.green = false;
       rs.paused = false; rs.fxFreeze = false; rs.camSnap = true;
@@ -234,6 +241,7 @@
         const slot = tr.grid[slotIdx];
         const car = new Vehicle(tr, {
           name: info.name, team: info.team, isPlayer, number: info.number, colorSet,
+          carModel: carModel | 0,
           auto: isPlayer ? driverAuto : true,
           start: { x: slot.x, z: slot.z, heading: slot.heading }
         });
@@ -259,7 +267,7 @@
       for (let i = 0; i < aiSlots.length; i++) {
         const info = CFG.roster[i];
         const colorSet = (s.livery + 1 + i) % 8;
-        const ai = makeCar(info, aiSlots[i], colorSet, false, i, s.carModel);
+        const ai = makeCar(info, aiSlots[i], colorSet, false, i, (s.carModel + 1 + i) % 4);
         ai.startOrder = aiSlots[i] + 1;
         cars.push(ai);
       }
@@ -518,7 +526,7 @@
       if (!a.ctx) return;
       let s;
       if (this.screen === 'menu') {
-        s = { active: true, menu: true, rpm: 980 + Math.sin(this.time * 1.4) * 35, throttle: 0, speed: 0, slip: 0, off: false, boosting: false, gear: 1 };
+        s = { active: true, menu: true, carModel: this.settings.carModel, rpm: 980 + Math.sin(this.time * 1.4) * 35, throttle: 0, speed: 0, slip: 0, off: false, onKerb: 0, boosting: false, gear: 1 };
       } else if (this.race) {
         const r = this.race, c = r.player, k = this.keys, t = this.touch;
         const thrIn = (k.KeyW || k.ArrowUp || t.throttle) ? 1 : 0;
@@ -532,7 +540,7 @@
         }
         if (paused) { thr = 0; spd = 0; slip = 0; off = false; boosting = false; }
         s = {
-          active: !paused, paused, menu: false, rpm, throttle: paused ? 0 : thr, speed: spd, slip, off, boosting,
+          active: !paused, paused, menu: false, carModel: c.carModel | 0, rpm, throttle: paused ? 0 : thr, speed: spd, slip, off, onKerb: paused ? 0 : (c.onKerb || 0), boosting,
           gear: c.gear,
           wallImpact: (paused || r.state !== 'racing') ? 0 : c.wallImpact,
           carImpact: (paused || r.state !== 'racing') ? 0 : c.carImpact
@@ -556,6 +564,7 @@
         rs.orbitAngle = 0.72 + Math.sin(this.time * 0.2) * 0.44;
         rs.lights.on = 0; rs.lights.green = false;
         this.showroom.colorSet = s.livery;
+        this.showroom.carModel = s.carModel;
       } else if (this.screen === 'race') {
         const r = this.race;
         if (!this.paused) {

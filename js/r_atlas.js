@@ -4,8 +4,8 @@
   const TAU = Math.PI * 2;
   const R = global.RProps;
   const BRANDS = [
-    { n: 'VORTEX', s: 'ENERGY', bg: ['#07131f', '#0f2f4a'], fg: '#3ee0ff', ac: '#ffd23f' },
-    { n: 'NITRO', s: 'FUEL', bg: ['#8f0e18', '#e0222e'], fg: '#ffffff', ac: '#151515' },
+    { n: 'ADI SHERAZ', s: 'LEAD DEVELOPER', bg: ['#0b1018', '#152030'], fg: '#ffffff', ac: '#f4c150' },
+    { n: 'APEX LABS', s: 'ADIBINSHERAZ.COM', bg: ['#11141a', '#242a38'], fg: '#f4c150', ac: '#55dcff' },
     { n: 'HELIX', s: 'TYRES', bg: ['#e0b000', '#ffd21f'], fg: '#141414', ac: '#141414' },
     { n: 'SOLARIS', s: 'PETROLEUM', bg: ['#0b3a24', '#17764a'], fg: '#f3f6e8', ac: '#ffd23f' },
     { n: 'KINETIC', s: 'AERO', bg: ['#e9e9e6', '#ffffff'], fg: '#101215', ac: '#e01b2e' },
@@ -58,7 +58,7 @@
         ctx.textAlign = 'center'; ctx.fillStyle = '#ffffff';
         ctx.font = `italic 900 70px ${FONT}`; ctx.fillText('AURELIA COAST CIRCUIT', x + CW / 2, y + CH / 2 - 6);
         ctx.fillStyle = '#ffd680'; ctx.font = '700 21px "Segoe UI", Arial, sans-serif';
-        ctx.fillText('R O U N D  0 7   ·   R I V I E R A   ·   A P E X   G T   W O R L D   S E R I E S', x + CW / 2, y + CH - 24);
+        ctx.fillText('D E V E L O P E D   B Y   A D I   B I N   S H E R A Z   ·   A P E X   G T', x + CW / 2, y + CH - 24);
         ctx.restore(); return;
       }
       if (d.special === 'apex') {

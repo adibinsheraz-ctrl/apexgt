@@ -42,6 +42,22 @@
     return Math.sin(1.25 * Math.atan(7.5 * alpha));
   }
 
+  const CAR_SPECS = {
+    0: { name: 'APEX GT-R',     mass: 1380, maxRpm: 8400, finalDrive: 3.65, muFront: 1.52, muRear: 1.60, kDrag: 0.50, kDown: 1.48, boostMul: 1.38, boostRegen: 1.00, torqueMul: 1.00, electric: false },
+    1: { name: 'VORTEX RS',     mass: 1240, maxRpm: 9000, finalDrive: 3.88, muFront: 1.60, muRear: 1.64, kDrag: 0.49, kDown: 1.58, boostMul: 1.34, boostRegen: 1.15, torqueMul: 0.92, electric: false },
+    2: { name: 'TITAN V8',      mass: 1540, maxRpm: 7200, finalDrive: 3.38, muFront: 1.48, muRear: 1.49, kDrag: 0.54, kDown: 1.18, boostMul: 1.42, boostRegen: 1.30, torqueMul: 1.24, electric: false },
+    3: { name: 'HYPERION E-GT', mass: 1460, maxRpm: 9600, finalDrive: 4.10, muFront: 1.56, muRear: 1.68, kDrag: 0.43, kDown: 1.54, boostMul: 1.48, boostRegen: 1.45, torqueMul: 1.12, electric: true }
+  };
+
+  function torqueFor(rpm, spec) {
+    if (spec && spec.electric) {
+      // Tri-motor electric: near-peak flat torque from zero RPM tapering smoothly at top end
+      const top = smoothstep(5800, 9600, rpm);
+      return (860 - 240 * top) * spec.torqueMul;
+    }
+    return torqueAt(rpm) * (spec ? spec.torqueMul : 1);
+  }
+
   class Vehicle {
     constructor(track, opts = {}) {
       this.track = track;
@@ -50,6 +66,8 @@
       this.isPlayer = !!opts.isPlayer;
       this.number = opts.number || 7;
       this.colorSet = opts.colorSet || 0;
+      this.carModel = opts.carModel | 0;
+      this.spec = CAR_SPECS[this.carModel] || CAR_SPECS[0];
       this.auto = opts.auto !== false;
       this.reset(opts.start || null);
     }
@@ -102,9 +120,10 @@
     }
     shiftDown() {
       if (this.gear > 1 && this.shiftTimer <= 0) {
+        const sp = this.spec || CAR;
         // protect engine from over-rev
-        const wheelRpm = Math.abs(this.vLong) / CAR.wheelR * CAR.ratios[this.gear - 1] * CAR.finalDrive * 60 / (2 * Math.PI);
-        if (wheelRpm < 7900) { this.gear--; this.shiftTimer = 0.11; this.shiftCooldown = 0.2; return true; }
+        const wheelRpm = Math.abs(this.vLong) / CAR.wheelR * CAR.ratios[this.gear - 1] * sp.finalDrive * 60 / (2 * Math.PI);
+        if (wheelRpm < sp.maxRpm * 0.94) { this.gear--; this.shiftTimer = 0.11; this.shiftCooldown = 0.2; return true; }
       }
       return false;
     }
@@ -138,7 +157,7 @@
     }
 
     _step(dt, input) {
-      const tr = this.track, m = CAR.mass, L = CAR.wheelbase, a = CAR.a, b = CAR.b;
+      const tr = this.track, sp = this.spec || CAR, m = sp.mass, L = CAR.wheelbase, a = CAR.a, b = CAR.b;
       const throttle = clamp(input.throttle || 0, 0, 1);
       const brakeIn = clamp(input.brake || 0, 0, 1);
       const handbrake = !!input.handbrake;
@@ -195,21 +214,23 @@
       }
       const gear = this.gear;
       const ratio = gear === -1 ? CAR.reverseRatio : CAR.ratios[gear];
-      const totalRatio = ratio * CAR.finalDrive;
+      const totalRatio = ratio * sp.finalDrive;
       const wheelRpm = Math.abs(vLong) / CAR.wheelR * totalRatio * 60 / (2 * Math.PI);
       const launchRpm = CAR.idleRpm + driveThrottle * 1650 * clamp(1 - Math.abs(vLong) / 22, 0, 1);
+      const maxRpm = sp.maxRpm;
+      const upRpm = maxRpm * 0.925;
       let rpmTarget = Math.max(wheelRpm, launchRpm);
-      rpmTarget = Math.min(CAR.maxRpm + 120, Math.max(CAR.idleRpm, rpmTarget));
+      rpmTarget = Math.min(maxRpm + 120, Math.max(CAR.idleRpm, rpmTarget));
       if (gear === 1 && this.shiftTimer <= 0) {
         if (this.auto) {
-          if (wheelRpm > 7750) { this.gear = 2; this.shiftTimer = 0.135; }
+          if (wheelRpm > upRpm) { this.gear = 2; this.shiftTimer = 0.135; }
         }
       } else if (gear >= 2 && this.shiftTimer <= 0) {
         if (this.auto) {
-          if (wheelRpm > 7820 && gear < 8) { this.gear++; this.shiftTimer = 0.135; }
-          else if (wheelRpm < 3150 && gear > 1) {
+          if (wheelRpm > upRpm && gear < 8) { this.gear++; this.shiftTimer = 0.135; }
+          else if (wheelRpm < maxRpm * 0.37 && gear > 1) {
             const after = wheelRpm * CAR.ratios[gear - 1] / CAR.ratios[gear];
-            if (after < 6900) { this.gear--; this.shiftTimer = 0.11; }
+            if (after < maxRpm * 0.82) { this.gear--; this.shiftTimer = 0.11; }
           }
         }
       }
@@ -217,11 +238,11 @@
       if (gear === -1 && vLong < -15) driveThrottle = 0;
       const gNow = this.gear;
       const ratioNow = gNow === -1 ? CAR.reverseRatio : CAR.ratios[gNow];
-      const wheelRpmNow = Math.abs(vLong) / CAR.wheelR * ratioNow * CAR.finalDrive * 60 / (2 * Math.PI);
+      const wheelRpmNow = Math.abs(vLong) / CAR.wheelR * ratioNow * sp.finalDrive * 60 / (2 * Math.PI);
       rpmTarget = gNow === -1 ? Math.max(CAR.idleRpm, Math.min(7000, wheelRpmNow + driveThrottle * 900)) :
-        Math.max(CAR.idleRpm, Math.min(CAR.maxRpm + 150, Math.max(wheelRpmNow, launchRpm)));
-      this.rpm = damp(this.rpm, rpmTarget, 22, dt);
-      const rpmForTorque = clamp(rpmTarget, 700, 8700);
+        Math.max(CAR.idleRpm, Math.min(maxRpm + 150, Math.max(wheelRpmNow, launchRpm)));
+      this.rpm = damp(this.rpm, rpmTarget, sp.electric ? 28 : 22, dt);
+      const rpmForTorque = clamp(rpmTarget, 700, maxRpm + 300);
 
       // boost
       const canBoost = boostBtn && this.boost > 0.015 && driveThrottle > 0.15 && gNow > 0 && speed > 2 && this.shiftTimer <= 0;
@@ -230,7 +251,7 @@
 
       // --- engine force ------------------------------------------------------
       let driveForce = 0;
-      const torque = torqueAt(rpmForTorque) * (canBoost ? CAR.boostMul : 1);
+      const torque = torqueFor(rpmForTorque, sp) * (canBoost ? sp.boostMul : 1);
       if (this.shiftTimer <= 0 && driveThrottle > 0.01) {
         if (gNow === -1) {
           driveForce = -driveThrottle * Math.min(1, torqueAt(Math.min(6500, rpmForTorque)) / 500) * 9000 * 0.72;
@@ -240,7 +261,7 @@
       }
 
       // --- vertical loads (static + aero + longitudinal transfer) ------------
-      const down = CAR.kDown * vLong * vLong;
+      const down = sp.kDown * vLong * vLong;
       const axS = this.axSmooth;
       let FzF = m * G * (b / L) + 0.42 * down - m * axS * CAR.cgH / L;
       let FzR = m * G * (a / L) + 0.58 * down + m * axS * CAR.cgH / L;
@@ -249,8 +270,8 @@
       const latG = Math.abs(this.aySmooth) / G;
       const loadSens = clamp(1 - 0.035 * Math.max(0, latG - 0.6), 0.86, 1);
       const muBase = surf.mu;
-      const muF = CAR.muFront * muBase * loadSens;
-      const muR = CAR.muRear * muBase * loadSens * (handbrake ? 0.50 : 1.0);
+      const muF = sp.muFront * muBase * loadSens;
+      const muR = sp.muRear * muBase * loadSens * (handbrake ? 0.50 : 1.0);
       const capF = muF * FzF, capR = muR * FzR;
 
       // --- traction control / drive force limiting ---------------------------
@@ -323,7 +344,7 @@
       Fx -= FyF * Math.sin(steer);
 
       // aerodynamic drag (body frame forward)
-      const drag = CAR.kDrag * vLong * Math.abs(vLong);
+      const drag = sp.kDrag * vLong * Math.abs(vLong);
       Fx -= drag;
 
       // low-speed lateral damping to settle the car
@@ -348,7 +369,7 @@
       const speedFade = smoothstep(5.0, 14.0, speed);
       if (speedFade > 0.01) {
         // grip-limited yaw rate: asking for more lock than the tyres can deliver caps the target
-        const aLatCap = surf.mu * (G + (CAR.kDown / m) * vLong * vLong) * 0.96;
+        const aLatCap = surf.mu * (G + (sp.kDown / m) * vLong * vLong) * 0.96;
         const rGrip = aLatCap / Math.max(Math.abs(vLong), 5.0);
         const desiredYaw = clamp((vLong * Math.tan(steer)) / L, -rGrip, rGrip);
         const yawErr = this.yawRate - desiredYaw;
@@ -432,7 +453,7 @@
       let regen = 0.028;
       if (brake > 0.2 && speed > 8) regen += 0.07;
       if (Math.abs(alphaR) > 0.15 && speed > 10) regen += 0.16 * clamp((Math.abs(alphaR) - 0.15) / 0.3, 0, 1);
-      this.boost = Math.min(1, this.boost + regen * dt);
+      this.boost = Math.min(1, this.boost + regen * sp.boostRegen * dt);
 
       // telemetry surface name for HUD
       this.telemetry.surface = surf.type === 'asphalt' ? 'ASPHALT' : surf.type === 'kerb' ? 'KERB' : 'GRAVEL';
@@ -610,5 +631,5 @@
     }
   }
 
-  global.Physics = { CAR, TORQUE, torqueAt, tyreCurve, Vehicle, AIDriver, collideVehicles };
+  global.Physics = { CAR, CAR_SPECS, TORQUE, torqueAt, tyreCurve, Vehicle, AIDriver, collideVehicles };
 })(window);

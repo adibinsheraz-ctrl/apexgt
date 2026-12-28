@@ -361,7 +361,11 @@
       if (!html) { b.classList.remove('show'); return; }
       b.innerHTML = html; b.classList.add('show');
     },
-    setCam(label) { this.els.cam.textContent = 'CAM · ' + label; },
+    setCam(label) {
+      if (!this.els.cam) return;
+      this.els.cam.title = 'Camera: ' + label + ' (C)';
+      this.els.cam.setAttribute('aria-label', 'Camera: ' + label);
+    },
     setMuteIcon(muted) { this.els.muteBtn.classList.toggle('muted', !!muted); },
 
     // ---------------------------------------------------------------- toasts

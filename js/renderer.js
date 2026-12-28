@@ -91,7 +91,8 @@
       this.atlas = this._createAtlas();
       this.white = this._solidTex(255, 255, 255);
       this.world = RP.buildWorld(gl, track);
-      this.car = global.RCar.buildCarMeshes(gl, 0);
+      this.carMeshes = [0, 1, 2, 3].map(id => global.RCar.buildCarMeshes(gl, id));
+      this.car = this.carMeshes[0];
 
       this.scene = null; this.bloom = [];
       this.shadow = { fbo: null, tex: null, size: 0 };
@@ -770,8 +771,9 @@
       for (const car of cars) {
         const dx = car.x - focus[0], dz = car.z - focus[2];
         if (dx * dx + dz * dz > maxDist2) continue;
+        const cm = this.carMeshes[car.carModel | 0] || this.car;
         gl.uniformMatrix4fv(p.u.uModel, false, this._carBase(car));
-        for (const part of this.car.parts) {
+        for (const part of cm.parts) {
           gl.bindVertexArray(part.mesh.vao);
           gl.drawElements(gl.TRIANGLES, part.mesh.count, gl.UNSIGNED_INT, 0);
           this.stats.draws++;
@@ -987,6 +989,7 @@
       const cp = this._uCarPaint;
       for (let ci = 0; ci < cars.length; ci++) {
         const car = cars[ci];
+        const cm = this.carMeshes[car.carModel | 0] || this.car;
         const liv = LIV[((car.colorSet | 0) % LIV.length + LIV.length) % LIV.length];
         const metal = METALS[((car.colorSet | 0) % METALS.length + METALS.length) % METALS.length];
         const brake = clamp(0.42 + (car.brakeOut || 0) * 2.4 + (car.braking ? 0.5 : 0), 0.35, 3.4);
@@ -997,7 +1000,7 @@
         const base = this._carBase(car);
         const body = this._carBody(car);
         gl.uniformMatrix4fv(p.u.uModel, false, body);
-        for (const part of this.car.parts) {
+        for (const part of cm.parts) {
           gl.uniform1i(p.u.uMatId, part.matId);
           gl.bindVertexArray(part.mesh.vao);
           gl.drawElements(gl.TRIANGLES, part.mesh.count, gl.UNSIGNED_INT, 0);
@@ -1011,7 +1014,7 @@
           const wx = (wi & 1) ? 0.845 : -0.845;
           const front = wi < 2;
           const wz = front ? -1.50 : 1.22;
-          const set = front ? this.car.wheelF : this.car.wheelR;
+          const set = front ? cm.wheelF : cm.wheelR;
           M4.translationOut(this._mWheelT, wx, 0.355, wz);
           M4.rotXOut(this._mRotX, spin);
           if (front) {

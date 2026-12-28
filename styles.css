@@ -96,13 +96,30 @@ button { font-family: var(--font-d); }
 .swatch.on { border-color: #fff; outline: 2px solid var(--gold); outline-offset: 1px; }
 .liv-name { margin-left: auto; font: 600 10px var(--font-d); letter-spacing: .14em; color: rgba(255,255,255,.62); min-width: 44px; text-align: right; }
 
-/* --- btn-start --- */
+/* --- menu actions & settings folder --- */
+.car-spec-line {
+  font: 600 9.5px var(--font-d); letter-spacing: .12em;
+  color: rgba(255,255,255,.56); text-align: center;
+  padding-top: 2px;
+}
+.menu-actions { display: flex; flex-direction: column; gap: 8px; flex: none; }
 .btn-start { position: relative; flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 13px 58px 13px 18px; border: 0; border-radius: 6px; cursor: pointer; text-align: left; color: #13100e; background: var(--gold); transition: transform .1s ease, background .12s ease; }
 .btn-start:hover { transform: translateY(-1px); background: var(--gold-hi); }
 .btn-start:active { transform: translateY(1px) scale(.99); }
 .bs-main { font: 800 italic 22px/1 var(--font-d); letter-spacing: .06em; }
 .bs-sub { font: 600 9.5px var(--font-d); letter-spacing: .14em; opacity: .78; }
 .bs-key { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); font: 700 10px var(--font-d); letter-spacing: .1em; padding: 4px 7px; border: 1px solid rgba(15,12,8,.28); border-radius: 4px; background: rgba(13,10,6,.1); }
+.settings-btn { width: 100%; justify-content: center; gap: 8px; padding: 10px 14px; font-size: 11px; letter-spacing: .16em; }
+
+/* ==== SETTINGS FOLDER MODAL ==== */
+.settings-panel { max-width: 460px; display: flex; flex-direction: column; gap: 16px; }
+.settings-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-head .pm-title { margin-bottom: 0; font-size: 24px; }
+.close-btn { padding: 7px 14px; font-size: 10.5px; letter-spacing: .14em; }
+.settings-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.dev-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 6px; background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.07); }
+.dev-title { font: 700 10px var(--font-d); letter-spacing: .18em; color: var(--gold); }
+.dev-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font: 600 9.5px var(--font-d); letter-spacing: .1em; color: rgba(255,255,255,.68); }
 
 /* ==== HUD ==== */
 #hud { position: fixed; inset: 0; z-index: 30; font-family: var(--font-d); pointer-events: none; }
@@ -175,7 +192,8 @@ button { font-family: var(--font-d); }
 #hud-pause { right: clamp(12px, 2vw, 24px); top: 50%; transform: translateY(-50%); }
 #hud-pause span { display: block; width: 3px; height: 11px; border-radius: 1px; background: currentColor; }
 #hud-mute { right: clamp(12px, 2vw, 24px); top: calc(50% + 42px); transform: translateY(-50%); }
-.hud-cam { position: absolute; left: 50%; bottom: clamp(10px, 1.5vh, 16px); transform: translateX(-50%); font: 600 10px var(--font-d); letter-spacing: .16em; color: rgba(255,255,255,.58); padding: 5px 12px; border-radius: 6px; background: rgba(7, 10, 15, .6); border: 1px solid var(--border); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+#hud-cam { right: clamp(12px, 2vw, 24px); top: calc(50% + 84px); transform: translateY(-50%); }
+.hud-cam-btn svg { display: block; }
 .mobile-only { display: none; }
 body.touch .mobile-only { display: flex; }
 
@@ -337,7 +355,8 @@ body.touch .hud-lapinfo b { font-size: 10px; }
 body.touch #hud-pause,
 body.touch #hud-mute,
 body.touch #hud-reset,
-body.touch #hud-fs {
+body.touch #hud-fs,
+body.touch #hud-cam {
   top: max(8px, env(safe-area-inset-top));
   transform: none;
   width: 32px; height: 32px;
@@ -345,8 +364,9 @@ body.touch #hud-fs {
 }
 body.touch #hud-pause { right: max(12px, env(safe-area-inset-right)); }
 body.touch #hud-mute { right: calc(max(12px, env(safe-area-inset-right)) + 38px); }
-body.touch #hud-reset { right: calc(max(12px, env(safe-area-inset-right)) + 76px); }
-body.touch #hud-fs { right: calc(max(12px, env(safe-area-inset-right)) + 114px); }
+body.touch #hud-cam { right: calc(max(12px, env(safe-area-inset-right)) + 76px); }
+body.touch #hud-reset { right: calc(max(12px, env(safe-area-inset-right)) + 114px); }
+body.touch #hud-fs { right: calc(max(12px, env(safe-area-inset-right)) + 152px); }
 body.touch .hud-tr {
   top: calc(max(8px, env(safe-area-inset-top)) + 40px);
   right: max(12px, env(safe-area-inset-right));
@@ -365,11 +385,6 @@ body.touch .hud-br {
   bottom: max(6px, env(safe-area-inset-bottom));
 }
 body.touch .tach-wrap { width: clamp(94px, 24vh, 130px); }
-body.touch .hud-cam {
-  pointer-events: auto; cursor: pointer;
-  bottom: auto; top: calc(max(8px, env(safe-area-inset-top)) + 58px);
-  font-size: 9px; padding: 4px 10px;
-}
 @media (max-width: 560px) and (orientation: portrait) {
   body.touch .hud-br {
     left: auto; right: max(10px, env(safe-area-inset-right)); transform: none;
