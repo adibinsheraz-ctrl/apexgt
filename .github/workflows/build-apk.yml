@@ -31,15 +31,19 @@ jobs:
           ls -la "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 
       - name: Install Capacitor dependencies
+        working-directory: apk
         run: npm install
 
-      - name: Prepare web assets
-        run: npm run prepare:web
+      - name: Verify APK web assets
+        working-directory: apk
+        run: npm run verify:web
 
       - name: Add Android platform
+        working-directory: apk
         run: npx cap add android
 
-      - name: Configure fullscreen landscape & hardware acceleration
+      - name: Configure fullscreen landscape, largeHeap & hardware acceleration
+        working-directory: apk
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           node -e "
@@ -48,6 +52,9 @@ jobs:
             if (!xml.includes('android:hardwareAccelerated=')) {
               xml = xml.replace('<application', '<application android:hardwareAccelerated=\"true\"');
             }
+            if (!xml.includes('android:largeHeap=')) {
+              xml = xml.replace('<application', '<application android:largeHeap=\"true\"');
+            }
             if (!xml.includes('android:screenOrientation=')) {
               xml = xml.replace('<activity', '<activity android:screenOrientation=\"sensorLandscape\"');
             }
@@ -55,20 +62,64 @@ jobs:
           "
 
       - name: Sync web assets to Android
+        working-directory: apk
         run: npx cap sync android
 
+      - name: Generate Android launcher & adaptive icons
+        working-directory: apk
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq librsvg2-bin fonts-liberation
+
+          RES="android/app/src/main/res"
+          # Remove default Capacitor vector icon drawables to avoid conflicts
+          rm -f "$RES/drawable/ic_launcher_background.xml" "$RES/drawable-v24/ic_launcher_foreground.xml"
+
+          # Generate legacy & adaptive PNG mipmaps for every density
+          for entry in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
+            IFS=':' read -r dens leg fg <<< "$entry"
+            DIR="$RES/mipmap-$dens"
+            mkdir -p "$DIR"
+            rsvg-convert -w "$leg" -h "$leg" icon-src/icon-full.svg -o "$DIR/ic_launcher.png"
+            rsvg-convert -w "$leg" -h "$leg" icon-src/icon-round.svg -o "$DIR/ic_launcher_round.png"
+            rsvg-convert -w "$fg" -h "$fg" icon-src/icon-foreground.svg -o "$DIR/ic_launcher_foreground.png"
+          done
+
+          # Adaptive icon background color matching #070a10
+          mkdir -p "$RES/values"
+          cat > "$RES/values/ic_launcher_background.xml" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#070A10</color>
+          </resources>
+          EOF
+
+          # Adaptive icon XML descriptors (Android 8+)
+          mkdir -p "$RES/mipmap-anydpi-v26"
+          cat > "$RES/mipmap-anydpi-v26/ic_launcher.xml" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+          </adaptive-icon>
+          EOF
+          cp "$RES/mipmap-anydpi-v26/ic_launcher.xml" "$RES/mipmap-anydpi-v26/ic_launcher_round.xml"
+
+          # Verify generated icon files
+          ls -lh "$RES/mipmap-xxxhdpi/"
+
       - name: Build Debug APK
-        working-directory: android
+        working-directory: apk/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
       - name: Copy APK artifact
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk apexgt-debug.apk
+        run: cp apk/android/app/build/outputs/apk/debug/app-debug.apk apexgt-smart8k-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v5
         with:
           name: apexgt-android-apk
-          path: apexgt-debug.apk
+          path: apexgt-smart8k-debug.apk
           retention-days: 30

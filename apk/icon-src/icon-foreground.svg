@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Content centered strictly inside Android adaptive icon 66% safe zone -->
+  <g transform="translate(512 512) scale(0.62) translate(-512 -512)">
+    <rect x="64" y="64" width="896" height="896" rx="148" fill="none" stroke="#f4c150" stroke-width="28"/>
+    <text x="512" y="486" text-anchor="middle" font-family="Liberation Sans, Arial, Helvetica, sans-serif" font-size="220" font-weight="700" font-style="italic" letter-spacing="10" fill="#ffffff">APEX</text>
+    <text x="512" y="662" text-anchor="middle" font-family="Liberation Sans, Arial, Helvetica, sans-serif" font-size="168" font-weight="700" font-style="italic" letter-spacing="26" fill="#f4c150">GT</text>
+    <rect x="176" y="704" width="672" height="26" rx="13" fill="#f4c150"/>
+  </g>
+</svg>

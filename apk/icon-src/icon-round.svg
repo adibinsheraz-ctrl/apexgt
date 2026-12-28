@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="circleClip">
+      <circle cx="512" cy="512" r="512"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#circleClip)">
+    <rect width="1024" height="1024" fill="#070a10"/>
+    <circle cx="512" cy="512" r="460" fill="none" stroke="#f4c150" stroke-width="26"/>
+    <g transform="translate(512 512) scale(0.76) translate(-512 -512)">
+      <text x="512" y="486" text-anchor="middle" font-family="Liberation Sans, Arial, Helvetica, sans-serif" font-size="220" font-weight="700" font-style="italic" letter-spacing="10" fill="#ffffff">APEX</text>
+      <text x="512" y="662" text-anchor="middle" font-family="Liberation Sans, Arial, Helvetica, sans-serif" font-size="168" font-weight="700" font-style="italic" letter-spacing="26" fill="#f4c150">GT</text>
+      <rect x="176" y="704" width="672" height="26" rx="13" fill="#f4c150"/>
+    </g>
+  </g>
+</svg>

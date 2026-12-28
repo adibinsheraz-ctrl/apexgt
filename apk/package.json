@@ -1,0 +1,14 @@
+{
+  "name": "apex-gt",
+  "version": "1.0.0",
+  "private": true,
+  "description": "APEX GT — Aurelia Coast Circuit (WebGL2 Racing Game)",
+  "scripts": {
+    "verify:web": "node -e \"const fs=require('fs');if(!fs.existsSync('www/index.html')){throw new Error('apk/www/index.html missing');}console.log('APK web bundle ready');\""
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/cli": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  }
+}

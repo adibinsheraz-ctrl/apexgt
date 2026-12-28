@@ -1,5 +1,7 @@
-node_modules/
-www/
-android/
+/node_modules/
+/www/
+/android/
+apk/node_modules/
+apk/android/
 *.apk
 .DS_Store

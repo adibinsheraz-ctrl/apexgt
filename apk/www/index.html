@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#07090c">
+  <meta name="format-detection" content="telephone=no">
+  <title>APEX GT — Aurelia Coast Circuit</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+  <canvas id="gl" aria-label="APEX GT race view"></canvas>
+  <div id="fade"></div>
+
+  <!-- ============================================================ LOADING -->
+  <div id="loading">
+    <div class="load-wrap">
+      <div class="load-brand"><span>APEX</span><b>GT</b></div>
+      <div class="load-bar">
+        <div id="load-fill"></div>
+      </div>
+      <div id="load-msg">INITIALISING…</div>
+      <div id="load-err" class="hidden"></div>
+    </div>
+  </div>
+
+  <!-- ============================================================ MENU 1: START -->
+  <div id="menu" class="screen hidden">
+    <div class="menu-left">
+      <header class="m-head">
+        <div class="brand"><span class="b-apex">APEX</span><span class="b-gt">GT</span></div>
+      </header>
+
+      <div class="track-card">
+        <div class="tc-name">AURELIA COAST</div>
+        <div class="tc-meta"><span id="tc-len">2.34 KM</span><span id="tc-turns">11 TURNS</span></div>
+      </div>
+
+      <div class="panel">
+        <div class="row">
+          <label for="opt-name">DRIVER</label>
+          <input id="opt-name" class="name-input name-input-sm" type="text" maxlength="8" minlength="3" autocomplete="off" spellcheck="false" placeholder="3–8 CHARS">
+        </div>
+        <div id="menu-name-err" class="name-err hidden">Enter 3–8 characters to continue.</div>
+      </div>
+
+      <div class="menu-actions">
+        <button id="btn-start" class="btn-start" type="button">
+          <span class="bs-main">START</span>
+          <span class="bs-sub" id="start-sub">SETUP &amp; RACE</span>
+          <span class="bs-key">ENTER</span>
+        </button>
+      </div>
+
+      <div class="dev-card">
+        <div class="dev-row">
+          <a class="dev-name" href="mailto:adi.binsheraz@gmail.com" title="Email adi.binsheraz@gmail.com">ADI BIN SHERAZ</a>
+          <div class="dev-links">
+            <a class="dev-icon-link" href="https://www.instagram.com/adibinsheraz" target="_blank" rel="noopener noreferrer" title="@adibinsheraz" aria-label="Instagram @adibinsheraz">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="2" width="20" height="20" rx="5" ry="5" />
+                <circle cx="12" cy="12" r="4" />
+                <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+              </svg>
+            </a>
+            <a class="dev-icon-link" href="https://adisocial.vercel.app" target="_blank" rel="noopener noreferrer" title="adisocial.vercel.app" aria-label="Website adisocial.vercel.app">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M2 12h20" />
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+              </svg>
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ MENU 2: SETTINGS / SETUP -->
+  <div id="overlay-settings" class="overlay hidden">
+    <div class="panel-modal settings-panel">
+      <div class="settings-head">
+        <div class="pm-title">SETUP</div>
+        <button id="btn-settings-close" class="btn ghost close-btn" type="button">BACK</button>
+      </div>
+      <div class="settings-body">
+        <div class="row">
+          <label>CAR</label>
+          <div class="seg small" id="opt-carModel"></div>
+        </div>
+        <div class="car-spec-line" id="car-spec-line">TWIN-TURBO V8 · 690 BHP · ACTIVE AERO</div>
+        <div class="row">
+          <label>MODE</label>
+          <div class="seg" id="opt-mode"></div>
+        </div>
+        <div class="row split">
+          <div class="cell">
+            <label>LAPS</label>
+            <div class="seg small" id="opt-laps"></div>
+          </div>
+          <div class="cell">
+            <label>RIVALS</label>
+            <div class="seg small" id="opt-difficulty"></div>
+          </div>
+        </div>
+        <div class="row">
+          <label>LIGHTING</label>
+          <div class="seg" id="opt-theme"></div>
+        </div>
+        <div class="row">
+          <label>GRAPHICS</label>
+          <div class="seg" id="opt-quality"></div>
+        </div>
+        <div class="row">
+          <label>LIVERY</label>
+          <div class="swatches" id="opt-livery"></div>
+        </div>
+      </div>
+      <div class="settings-actions">
+        <button id="btn-go-race" class="btn primary go-race-btn" type="button">RACE <kbd>ENTER</kbd></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ DRIVER NAME PROMPT -->
+  <div id="overlay-name" class="overlay hidden">
+    <div class="panel-modal name-panel">
+      <div class="pm-title">DRIVER NAME</div>
+      <div class="pm-sub">Enter 3 to 8 characters to race.</div>
+      <input id="input-player-name" class="name-input" type="text" maxlength="8" minlength="3" autocomplete="off" spellcheck="false" placeholder="NAME">
+      <div id="name-err" class="name-err hidden">Name must be 3–8 characters.</div>
+      <div class="pause-btns">
+        <button id="btn-name-save" class="btn primary" type="button">SAVE &amp; RACE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-tl">
+      <div class="hud-pos"><span class="p-prefix">P</span><span id="hud-pos">6</span><span class="p-of"
+          id="hud-pos-total">/6</span></div>
+      <div class="hud-mode" id="hud-mode">GRAND PRIX · PRO</div>
+      <div class="hud-lap"><span class="hl-label">LAP</span><b id="hud-lap">1</b><span class="hl-sep">/</span><span
+          id="hud-laps">3</span></div>
+    </div>
+
+    <div class="hud-top">
+      <div class="hud-timer" id="hud-timer">0:00.000</div>
+      <div class="hud-lapinfo">
+        <div><span>CURRENT</span><b id="hud-cur">—</b></div>
+        <div><span>BEST</span><b id="hud-best">—</b></div>
+        <div><span>LAST</span><b id="hud-last">—</b></div>
+      </div>
+    </div>
+
+    <div class="hud-tr">
+      <div class="board-title"><span>STANDINGS</span></div>
+      <ol id="hud-board"></ol>
+    </div>
+
+    <div class="hud-bl">
+      <div class="minimap-wrap"><canvas id="minimap" width="420" height="420"></canvas></div>
+    </div>
+
+    <div class="hud-br">
+      <div class="tach-wrap"><canvas id="tach" width="560" height="560"></canvas></div>
+    </div>
+
+    <div class="hud-lights" id="start-lights">
+      <div class="pod"><i></i><i></i></div>
+      <div class="pod"><i></i><i></i></div>
+      <div class="pod"><i></i><i></i></div>
+      <div class="pod"><i></i><i></i></div>
+      <div class="pod"><i></i><i></i></div>
+    </div>
+    <div class="hud-go" id="hud-go">GO!</div>
+    <div class="hud-warn hidden" id="hud-warn">WRONG WAY <small>PRESS R TO RESET</small></div>
+    <div class="toasts" id="toasts"></div>
+    <div class="hud-banner" id="hud-banner"></div>
+
+    <button id="hud-pause" class="hud-icon-btn" title="Pause (P)"><span></span><span></span></button>
+    <button id="hud-mute" class="hud-icon-btn" title="Mute (M)">♪</button>
+    <button id="hud-reset" class="hud-icon-btn mobile-only" title="Reset (R)">↺</button>
+    <button id="hud-fs" class="hud-icon-btn mobile-only" title="Fullscreen">⛶</button>
+    <button id="hud-cam" class="hud-icon-btn hud-cam-btn" type="button" title="Camera (C)" aria-label="Switch camera">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+        <circle cx="12" cy="13" r="4" />
+      </svg>
+    </button>
+  </div>
+
+  <!-- ============================================================ TOUCH -->
+  <div id="touch" class="hidden">
+    <div class="touch-left">
+      <button data-touch="left" class="tbtn tsteer">◀</button>
+      <button data-touch="right" class="tbtn tsteer">▶</button>
+    </div>
+    <div class="touch-right">
+      <div class="tcol">
+        <button data-touch="boost" class="tbtn tsmall">BOOST</button>
+        <button data-touch="handbrake" class="tbtn tsmall">HAND</button>
+      </div>
+      <div class="tcol">
+        <button data-touch="brake" class="tbtn tbrake">BRAKE</button>
+        <button data-touch="throttle" class="tbtn tgas">GAS</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ PAUSE -->
+  <div id="overlay-pause" class="overlay hidden">
+    <div class="panel-modal pause-panel">
+      <div class="pm-title">PAUSED</div>
+      <div class="pm-sub" id="pause-sub">GRAND PRIX · 3 LAPS · AURELIA COAST</div>
+      <div class="pause-btns">
+        <button id="btn-resume" class="btn primary">RESUME <kbd>ESC</kbd></button>
+        <button id="btn-restart" class="btn">RESTART RACE</button>
+        <button id="btn-endsession" class="btn hidden">END SESSION &amp; SEE RESULTS</button>
+        <button id="btn-pause-audio" class="btn">SOUND: ON</button>
+        <button id="btn-quit" class="btn ghost">QUIT TO MENU</button>
+      </div>
+      <div class="pause-controls">
+        <div><kbd>W</kbd>/<kbd>↑</kbd> THROTTLE</div>
+        <div><kbd>S</kbd>/<kbd>↓</kbd> BRAKE / REVERSE</div>
+        <div><kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> STEER</div>
+        <div><kbd>SPACE</kbd> HANDBRAKE</div>
+        <div><kbd>SHIFT</kbd> BOOST</div>
+        <div><kbd>C</kbd> CAMERA</div>
+        <div><kbd>R</kbd> RESET TO TRACK</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ RESULTS -->
+  <div id="overlay-results" class="overlay hidden">
+    <div class="panel-modal results-panel">
+      <div class="res-head">
+        <div>
+          <div class="pm-title" id="res-title">RACE COMPLETE</div>
+          <div class="pm-sub" id="res-sub">AURELIA COAST CIRCUIT · GRAND PRIX · 3 LAPS</div>
+        </div>
+        <div class="res-hero" id="res-hero">
+          <div class="rh-pos" id="res-pos">P1</div>
+          <div class="rh-label" id="res-pos-label">FINISHING POSITION</div>
+        </div>
+      </div>
+      <div class="res-table-wrap">
+        <table class="res-table">
+          <thead>
+            <tr>
+              <th>POS</th>
+              <th>DRIVER</th>
+              <th>TEAM</th>
+              <th>BEST LAP</th>
+              <th id="res-col-time">TIME / GAP</th>
+            </tr>
+          </thead>
+          <tbody id="results-body"></tbody>
+        </table>
+      </div>
+      <div class="res-foot">
+        <div class="res-stats" id="res-stats"></div>
+        <div class="res-btns">
+          <button id="btn-again" class="btn primary">RACE AGAIN <kbd>ENTER</kbd></button>
+          <button id="btn-res-menu" class="btn ghost">MAIN MENU <kbd>ESC</kbd></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ MOBILE ROTATE / FULLSCREEN -->
+  <div id="rotate-overlay" class="overlay">
+    <div class="panel-modal rotate-panel">
+      <div class="pm-title">LANDSCAPE REQUIRED</div>
+      <div class="pm-sub">Rotate your device or tap below for fullscreen landscape.</div>
+      <div class="pause-btns">
+        <button id="btn-landscape" class="btn primary">FULLSCREEN LANDSCAPE</button>
+        <button id="btn-portrait-ok" class="btn ghost">CONTINUE IN PORTRAIT</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/math.js"></script>
+  <script src="js/track.js"></script>
+  <script src="js/physics.js"></script>
+  <script src="js/glutil.js"></script>
+  <script src="js/shaders.js"></script>
+  <script src="js/r_props.js"></script>
+  <script src="js/r_pbr.js"></script>
+  <script src="js/r_atlas.js"></script>
+  <script src="js/r_car.js"></script>
+  <script src="js/r_world.js"></script>
+  <script src="js/renderer.js?v=3.0"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/hud.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/game.js"></script>
+</body>
+
+</html>

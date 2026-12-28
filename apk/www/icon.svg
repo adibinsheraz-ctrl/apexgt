@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#070a10"/>
+  <rect x="24" y="24" width="464" height="464" rx="76" fill="none" stroke="#f4c150" stroke-width="10"/>
+  <rect x="76" y="346" width="360" height="12" rx="6" fill="#f4c150"/>
+  <text x="256" y="254" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="112" font-weight="800" font-style="italic" letter-spacing="6" fill="#ffffff">APEX</text>
+  <text x="256" y="328" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="82" font-weight="800" font-style="italic" letter-spacing="14" fill="#f4c150">GT</text>
+</svg>
