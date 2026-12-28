@@ -36,8 +36,11 @@
         pauseBtn: $('hud-pause'), muteBtn: $('hud-mute'), lapWrap: document.querySelector('.hud-lapinfo')
       };
       this._buildMiniBg();
+      this._buildTachBg();
       this._lastBoard = '';
       this._lightsState = '';
+      this._miniFrame = 0;
+      this._prev = {};
     },
 
     // ---------------------------------------------------------------- minimap
@@ -119,27 +122,23 @@
       }
       if (player) {
         const p = this._miniMap(player.x, player.z);
-        c.save();
-        c.shadowColor = 'rgba(244,193,80,.9)'; c.shadowBlur = 16;
+        c.beginPath(); c.arc(p[0], p[1], 14, 0, TAU); c.fillStyle = 'rgba(244,193,80,.28)'; c.fill();
         c.beginPath(); c.arc(p[0], p[1], 9.5, 0, TAU); c.fillStyle = '#ffd35c'; c.fill();
-        c.restore();
         c.beginPath(); c.arc(p[0], p[1], 9.5, 0, TAU); c.lineWidth = 3; c.strokeStyle = '#ffffff'; c.stroke();
         c.beginPath(); c.arc(p[0], p[1], 3.2, 0, TAU); c.fillStyle = '#171006'; c.fill();
       }
     },
 
     // ---------------------------------------------------------------- tachometer
-    drawTach(car, race, now) {
-      const c = this.tctx, S = 560, cx = 280, cy = 280, R = 256;
-      c.clearRect(0, 0, S, S);
+    _buildTachBg() {
+      const S = 560, cx = 280, cy = 280, R = 256;
       const A0 = Math.PI * 0.75, SWEEP = Math.PI * 1.5, MAXR = 9000, RED = 7600;
       const ang = r => A0 + SWEEP * clamp(r / MAXR, 0, 1);
-      const rpm = clamp(car.rpm || 1050, 0, 8800);
-      const kmh = Math.max(0, Math.round(Math.abs(car.speed || 0) * 3.6));
-      const gear = car.gear === -1 ? 'R' : (car.gear > 0 ? String(car.gear) : 'N');
+      const off = document.createElement('canvas'); off.width = S; off.height = S;
+      const c = off.getContext('2d');
 
       // glass disc
-      let g = c.createRadialGradient(cx, cy - 70, 30, cx, cy, R);
+      const g = c.createRadialGradient(cx, cy - 70, 30, cx, cy, R);
       g.addColorStop(0, 'rgba(20,27,38,.86)'); g.addColorStop(.68, 'rgba(9,12,18,.8)'); g.addColorStop(1, 'rgba(5,7,11,.88)');
       c.beginPath(); c.arc(cx, cy, R, 0, TAU); c.fillStyle = g; c.fill();
       c.lineWidth = 2.5; c.strokeStyle = 'rgba(255,255,255,.16)'; c.stroke();
@@ -152,19 +151,6 @@
       const rArc = R - 40;
       c.beginPath(); c.arc(cx, cy, rArc, A0, A0 + SWEEP); c.lineWidth = 11; c.lineCap = 'butt'; c.strokeStyle = 'rgba(255,255,255,.08)'; c.stroke();
       c.beginPath(); c.arc(cx, cy, rArc, ang(RED), ang(MAXR + 200)); c.lineWidth = 11; c.strokeStyle = 'rgba(255,66,50,.42)'; c.stroke();
-
-      // rpm progress arc
-      const hot = rpm > 7600;
-      c.save();
-      c.shadowColor = hot ? 'rgba(255,80,55,.95)' : 'rgba(244,193,80,.8)';
-      c.shadowBlur = hot ? 24 : 14;
-      c.beginPath(); c.arc(cx, cy, rArc, A0, ang(rpm));
-      c.lineWidth = 11; c.lineCap = 'round'; c.strokeStyle = hot ? '#ff5a44' : '#f7c75a'; c.stroke();
-      c.restore();
-      // bright head marker
-      const ha = ang(rpm);
-      c.beginPath(); c.arc(cx + Math.cos(ha) * rArc, cy + Math.sin(ha) * rArc, hot ? 9 : 7.5, 0, TAU);
-      c.fillStyle = '#fff6df'; c.fill();
 
       // ticks + numerals
       c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -189,15 +175,63 @@
         }
       }
 
+      // boost ring track + unit label
+      c.beginPath(); c.arc(cx, cy, 138, A0, A0 + SWEEP); c.lineWidth = 4.5; c.strokeStyle = 'rgba(255,255,255,.07)'; c.stroke();
+      c.font = '600 19px Bahnschrift, "Arial Narrow", sans-serif';
+      c.fillStyle = 'rgba(255,255,255,.48)';
+      c.fillText('K M / H', cx, cy + 80);
+
+      // cached gear badge gradients
+      const gy = cy + 104, gh = 50;
+      const gGold = c.createLinearGradient(0, gy, 0, gy + gh);
+      gGold.addColorStop(0, 'rgba(244,193,80,.96)'); gGold.addColorStop(1, 'rgba(207,146,32,.94)');
+      const gBoost = c.createLinearGradient(0, gy, 0, gy + gh);
+      gBoost.addColorStop(0, 'rgba(85,220,255,.95)'); gBoost.addColorStop(1, 'rgba(38,150,196,.92)');
+
+      this._tachBg = off;
+      this._gearGradGold = gGold;
+      this._gearGradBoost = gBoost;
+    },
+
+    drawTach(car, race, now) {
+      const c = this.tctx, S = 560, cx = 280, cy = 280, R = 256;
+      c.clearRect(0, 0, S, S);
+      if (this._tachBg) c.drawImage(this._tachBg, 0, 0);
+      const A0 = Math.PI * 0.75, SWEEP = Math.PI * 1.5, MAXR = 9000;
+      const ang = r => A0 + SWEEP * clamp(r / MAXR, 0, 1);
+      const rpm = clamp(car.rpm || 1050, 0, 8800);
+      const kmh = Math.max(0, Math.round(Math.abs(car.speed || 0) * 3.6));
+      const gear = car.gear === -1 ? 'R' : (car.gear > 0 ? String(car.gear) : 'N');
+
+      // rpm progress arc (layered glow instead of costly shadowBlur)
+      const rArc = R - 40;
+      const hot = rpm > 7600;
+      const ha = ang(rpm);
+      c.lineCap = 'round';
+      c.beginPath(); c.arc(cx, cy, rArc, A0, ha);
+      c.lineWidth = hot ? 21 : 18;
+      c.strokeStyle = hot ? 'rgba(255,80,55,.24)' : 'rgba(244,193,80,.20)';
+      c.stroke();
+      c.beginPath(); c.arc(cx, cy, rArc, A0, ha);
+      c.lineWidth = 11;
+      c.strokeStyle = hot ? '#ff5a44' : '#f7c75a';
+      c.stroke();
+      // bright head marker
+      c.beginPath(); c.arc(cx + Math.cos(ha) * rArc, cy + Math.sin(ha) * rArc, hot ? 9 : 7.5, 0, TAU);
+      c.fillStyle = '#fff6df'; c.fill();
+
       // boost ring (inner)
       const bR = 138;
-      c.beginPath(); c.arc(cx, cy, bR, A0, A0 + SWEEP); c.lineWidth = 4.5; c.strokeStyle = 'rgba(255,255,255,.07)'; c.stroke();
       const boost = clamp(car.boost || 0, 0, 1);
       if (boost > 0.01) {
-        c.save(); c.shadowColor = 'rgba(85,220,255,.8)'; c.shadowBlur = car.boosting ? 16 : 6;
-        c.beginPath(); c.arc(cx, cy, bR, A0, ang(boost * MAXR)); c.lineWidth = 4.5; c.lineCap = 'round';
-        c.strokeStyle = car.boosting ? '#b8f1ff' : '#55dcff'; c.stroke(); c.restore();
+        const ba = ang(boost * MAXR);
+        if (car.boosting) {
+          c.beginPath(); c.arc(cx, cy, bR, A0, ba); c.lineWidth = 10; c.strokeStyle = 'rgba(85,220,255,.25)'; c.stroke();
+        }
+        c.beginPath(); c.arc(cx, cy, bR, A0, ba); c.lineWidth = 4.5;
+        c.strokeStyle = car.boosting ? '#b8f1ff' : '#55dcff'; c.stroke();
       }
+      c.lineCap = 'butt';
 
       // shift lights
       const thr = [5900, 6200, 6500, 6800, 7100, 7400, 7700, 8000];
@@ -205,39 +239,37 @@
       for (let i = 0; i < 8; i++) {
         const lit = rpm >= thr[i] && !blink;
         const x = cx - 54 + i * 15.4, y = cy - 66;
+        if (lit) {
+          const col = i < 3 ? '#3ce47f' : (i < 5 ? '#ffc53d' : '#ff4b38');
+          c.fillStyle = i < 3 ? 'rgba(60,228,127,.26)' : (i < 5 ? 'rgba(255,197,61,.26)' : 'rgba(255,75,56,.28)');
+          c.beginPath(); c.arc(x, y, 8.5, 0, TAU); c.fill();
+          c.fillStyle = col;
+        } else {
+          c.fillStyle = 'rgba(255,255,255,.1)';
+        }
         c.beginPath();
         if (c.roundRect) c.roundRect(x - 5, y - 5, 10, 10, 3); else c.rect(x - 5, y - 5, 10, 10);
-        if (lit) {
-          c.fillStyle = i < 3 ? '#3ce47f' : (i < 5 ? '#ffc53d' : '#ff4b38');
-          c.shadowColor = c.fillStyle; c.shadowBlur = 12;
-        } else { c.fillStyle = 'rgba(255,255,255,.1)'; c.shadowBlur = 0; }
-        c.fill(); c.shadowBlur = 0;
+        c.fill();
       }
 
+      c.textAlign = 'center'; c.textBaseline = 'middle';
       // rpm readout
       c.font = '600 19px Bahnschrift, "Arial Narrow", sans-serif';
       c.fillStyle = 'rgba(255,255,255,.5)';
       c.fillText(Math.round(rpm / 10) * 10 + ' RPM', cx, cy - 40);
 
-      // speed
-      c.save();
+      // speed (subtle drop shadow via offset fill, zero Gaussian blur cost)
       c.font = 'italic 800 122px Bahnschrift, "DIN Alternate", "Arial Narrow", sans-serif';
+      c.fillStyle = 'rgba(0,0,0,.45)';
+      c.fillText(String(kmh), cx, cy + 20);
       c.fillStyle = '#ffffff';
-      c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 18; c.shadowOffsetY = 4;
       c.fillText(String(kmh), cx, cy + 16);
-      c.restore();
-      c.font = '600 19px Bahnschrift, "Arial Narrow", sans-serif';
-      c.fillStyle = 'rgba(255,255,255,.48)';
-      c.fillText('K M / H', cx, cy + 80);
 
       // gear badge
       const gw = 92, gh = 50, gx = cx - gw / 2, gy = cy + 104;
       c.beginPath();
       if (c.roundRect) c.roundRect(gx, gy, gw, gh, 11); else c.rect(gx, gy, gw, gh);
-      const gg = c.createLinearGradient(0, gy, 0, gy + gh);
-      if (car.boosting) { gg.addColorStop(0, 'rgba(85,220,255,.95)'); gg.addColorStop(1, 'rgba(38,150,196,.92)'); }
-      else { gg.addColorStop(0, 'rgba(244,193,80,.96)'); gg.addColorStop(1, 'rgba(207,146,32,.94)'); }
-      c.fillStyle = gg; c.fill();
+      c.fillStyle = car.boosting ? this._gearGradBoost : this._gearGradGold; c.fill();
       c.lineWidth = 1.5; c.strokeStyle = 'rgba(255,255,255,.35)'; c.stroke();
       c.font = 'italic 800 36px Bahnschrift, "DIN Alternate", "Arial Narrow", sans-serif';
       c.fillStyle = '#171006';
@@ -265,30 +297,31 @@
     // ---------------------------------------------------------------- text + board
     update(game, now) {
       const race = game.race; if (!race) return;
-      const car = race.player, els = this.els;
+      const car = race.player, els = this.els, prev = this._prev;
+      const setTxt = (k, el, val) => { if (prev[k] !== val) { prev[k] = val; el.textContent = val; } };
       const order = game.standings();
       const place = order.indexOf(car) + 1;
-      els.pos.textContent = String(place);
-      els.posTotal.textContent = '/' + order.length;
+      setTxt('pos', els.pos, String(place));
+      setTxt('posTotal', els.posTotal, '/' + order.length);
       const total = race.lapsTotal;
       const lapNow = Math.min((car.lapsDone || 0) + 1, isFinite(total) ? total : 999);
-      els.lap.textContent = String(lapNow);
-      els.laps.textContent = isFinite(total) ? String(total) : '∞';
-      els.timer.textContent = fmtTimer(race.state === 'countdown' ? 0 : race.raceTime);
+      setTxt('lap', els.lap, String(lapNow));
+      setTxt('laps', els.laps, isFinite(total) ? String(total) : '∞');
+      setTxt('timer', els.timer, fmtTimer(race.state === 'countdown' ? 0 : race.raceTime));
 
       let cur = 0;
       if (race.state === 'countdown') cur = 0;
       else if (car.finished) cur = car.lastLap || 0;
       else if (car.started) cur = Math.max(0, race.raceTime - car.lapStart);
-      els.cur.textContent = car.started ? fmtTimer(cur) : '—';
-      els.best.textContent = fmtTime(car.bestLap);
-      els.last.textContent = fmtTime(car.lastLap);
+      setTxt('cur', els.cur, car.started ? fmtTimer(cur) : '—');
+      setTxt('best', els.best, fmtTime(car.bestLap));
+      setTxt('last', els.last, fmtTime(car.lastLap));
 
       // live board
       const multi = race.cars.length > 1;
-      if (!multi) { els.boardWrap.style.display = 'none'; }
+      if (!multi) { if (prev.boardOn !== false) { prev.boardOn = false; els.boardWrap.style.display = 'none'; } }
       else {
-        els.boardWrap.style.display = '';
+        if (prev.boardOn !== true) { prev.boardOn = true; els.boardWrap.style.display = ''; }
         const leader = order[0];
         const progOf = (c) => (c.lapsDone || 0) + c.trackU - (c.started ? 0 : 1);
         const leaderProg = progOf(leader);
@@ -313,7 +346,10 @@
 
       // tach + minimap
       this.drawTach(car, race, now);
-      if (game.screen !== 'results') this.drawMini(race.cars, car);
+      if (game.screen !== 'results') {
+        const touch = global.UI && global.UI.isTouch;
+        if (!touch || (this._miniFrame++ & 1) === 0) this.drawMini(race.cars, car);
+      }
     },
 
     // countdown light pods: mode 'hidden' | 'count' | 'green'

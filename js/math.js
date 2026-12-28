@@ -32,46 +32,73 @@
   // Column-major 4x4 matrices (same layout as WebGL / gl-matrix)
   const M4 = {
     identity() { return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); },
-    mul(a, b) {
-      const o = new Float32Array(16);
+    mulOut(o, a, b) {
+      const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3];
+      const a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
+      const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11];
+      const a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
       for (let c = 0; c < 4; c++) {
         const b0 = b[c * 4], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
-        o[c * 4 + 0] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
-        o[c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
-        o[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
-        o[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+        o[c * 4 + 0] = a00 * b0 + a10 * b1 + a20 * b2 + a30 * b3;
+        o[c * 4 + 1] = a01 * b0 + a11 * b1 + a21 * b2 + a31 * b3;
+        o[c * 4 + 2] = a02 * b0 + a12 * b1 + a22 * b2 + a32 * b3;
+        o[c * 4 + 3] = a03 * b0 + a13 * b1 + a23 * b2 + a33 * b3;
       }
       return o;
     },
-    perspective(fovy, aspect, near, far) {
+    mul(a, b) {
+      return M4.mulOut(new Float32Array(16), a, b);
+    },
+    perspectiveOut(o, fovy, aspect, near, far) {
       const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
-      return new Float32Array([
-        f / aspect, 0, 0, 0,
-        0, f, 0, 0,
-        0, 0, (far + near) * nf, -1,
-        0, 0, 2 * far * near * nf, 0
-      ]);
+      o[0] = f / aspect; o[1] = 0; o[2] = 0; o[3] = 0;
+      o[4] = 0; o[5] = f; o[6] = 0; o[7] = 0;
+      o[8] = 0; o[9] = 0; o[10] = (far + near) * nf; o[11] = -1;
+      o[12] = 0; o[13] = 0; o[14] = 2 * far * near * nf; o[15] = 0;
+      return o;
+    },
+    perspective(fovy, aspect, near, far) {
+      return M4.perspectiveOut(new Float32Array(16), fovy, aspect, near, far);
+    },
+    orthoOut(o, l, r, b, t, n, f) {
+      const lr = 1 / (l - r), bt = 1 / (b - t), nf = 1 / (n - f);
+      o[0] = 2 * lr; o[1] = 0; o[2] = 0; o[3] = 0;
+      o[4] = 0; o[5] = 2 * bt; o[6] = 0; o[7] = 0;
+      o[8] = 0; o[9] = 0; o[10] = 2 * nf; o[11] = 0;
+      o[12] = (l + r) * lr; o[13] = (t + b) * bt; o[14] = (f + n) * nf; o[15] = 1;
+      return o;
     },
     ortho(l, r, b, t, n, f) {
-      const lr = 1 / (l - r), bt = 1 / (b - t), nf = 1 / (n - f);
-      return new Float32Array([
-        2 * lr, 0, 0, 0,
-        0, 2 * bt, 0, 0,
-        0, 0, 2 * nf, 0,
-        (l + r) * lr, (t + b) * bt, (f + n) * nf, 1
-      ]);
+      return M4.orthoOut(new Float32Array(16), l, r, b, t, n, f);
+    },
+    lookAtOut(o, eye, target, up) {
+      let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      let zl = Math.hypot(zx, zy, zz) || 1;
+      zx /= zl; zy /= zl; zz /= zl;
+      let xx = up[1] * zz - up[2] * zy;
+      let xy = up[2] * zx - up[0] * zz;
+      let xz = up[0] * zy - up[1] * zx;
+      let xl = Math.hypot(xx, xy, xz);
+      if (xl < 1e-5) { xx = 1; xy = 0; xz = 0; } else { xx /= xl; xy /= xl; xz /= xl; }
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      o[0] = xx; o[1] = yx; o[2] = zx; o[3] = 0;
+      o[4] = xy; o[5] = yy; o[6] = zy; o[7] = 0;
+      o[8] = xz; o[9] = yz; o[10] = zz; o[11] = 0;
+      o[12] = -(xx * eye[0] + xy * eye[1] + xz * eye[2]);
+      o[13] = -(yx * eye[0] + yy * eye[1] + yz * eye[2]);
+      o[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
+      o[15] = 1;
+      return o;
     },
     lookAt(eye, target, up) {
-      const z = V.norm(V.sub(eye, target));
-      let x = V.cross(up, z);
-      if (V.len(x) < 1e-5) x = [1, 0, 0]; else x = V.norm(x);
-      const y = V.cross(z, x);
-      return new Float32Array([
-        x[0], y[0], z[0], 0,
-        x[1], y[1], z[1], 0,
-        x[2], y[2], z[2], 0,
-        -V.dot(x, eye), -V.dot(y, eye), -V.dot(z, eye), 1
-      ]);
+      return M4.lookAtOut(new Float32Array(16), eye, target, up);
+    },
+    translationOut(o, x, y, z) {
+      o[0] = 1; o[1] = 0; o[2] = 0; o[3] = 0;
+      o[4] = 0; o[5] = 1; o[6] = 0; o[7] = 0;
+      o[8] = 0; o[9] = 0; o[10] = 1; o[11] = 0;
+      o[12] = x; o[13] = y; o[14] = z; o[15] = 1;
+      return o;
     },
     translation(x, y, z) {
       const m = M4.identity(); m[12] = x; m[13] = y; m[14] = z; return m;
@@ -79,17 +106,45 @@
     scaling(x, y, z) {
       const m = M4.identity(); m[0] = x; m[5] = y === undefined ? x : y; m[10] = z === undefined ? x : z; return m;
     },
+    rotXOut(o, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      o[0] = 1; o[1] = 0; o[2] = 0; o[3] = 0;
+      o[4] = 0; o[5] = c; o[6] = s; o[7] = 0;
+      o[8] = 0; o[9] = -s; o[10] = c; o[11] = 0;
+      o[12] = 0; o[13] = 0; o[14] = 0; o[15] = 1;
+      return o;
+    },
     rotX(a) {
-      const c = Math.cos(a), s = Math.sin(a), m = M4.identity();
-      m[5] = c; m[6] = s; m[9] = -s; m[10] = c; return m;
+      return M4.rotXOut(new Float32Array(16), a);
+    },
+    rotYOut(o, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      o[0] = c; o[1] = 0; o[2] = -s; o[3] = 0;
+      o[4] = 0; o[5] = 1; o[6] = 0; o[7] = 0;
+      o[8] = s; o[9] = 0; o[10] = c; o[11] = 0;
+      o[12] = 0; o[13] = 0; o[14] = 0; o[15] = 1;
+      return o;
     },
     rotY(a) {
-      const c = Math.cos(a), s = Math.sin(a), m = M4.identity();
-      m[0] = c; m[2] = -s; m[8] = s; m[10] = c; return m;
+      return M4.rotYOut(new Float32Array(16), a);
+    },
+    rotZOut(o, a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      o[0] = c; o[1] = s; o[2] = 0; o[3] = 0;
+      o[4] = -s; o[5] = c; o[6] = 0; o[7] = 0;
+      o[8] = 0; o[9] = 0; o[10] = 1; o[11] = 0;
+      o[12] = 0; o[13] = 0; o[14] = 0; o[15] = 1;
+      return o;
     },
     rotZ(a) {
-      const c = Math.cos(a), s = Math.sin(a), m = M4.identity();
-      m[0] = c; m[1] = s; m[4] = -s; m[5] = c; return m;
+      return M4.rotZOut(new Float32Array(16), a);
+    },
+    fromBasisOut(o, right, up, back, pos) {
+      o[0] = right[0]; o[1] = right[1]; o[2] = right[2]; o[3] = 0;
+      o[4] = up[0]; o[5] = up[1]; o[6] = up[2]; o[7] = 0;
+      o[8] = back[0]; o[9] = back[1]; o[10] = back[2]; o[11] = 0;
+      o[12] = pos[0]; o[13] = pos[1]; o[14] = pos[2]; o[15] = 1;
+      return o;
     },
     fromBasis(right, up, back, pos) {
       return new Float32Array([
@@ -99,8 +154,7 @@
         pos[0], pos[1], pos[2], 1
       ]);
     },
-    invert(a) {
-      const o = new Float32Array(16);
+    invertOut(o, a) {
       const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3];
       const a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
       const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11];
@@ -112,7 +166,10 @@
       const b08 = a20 * a33 - a23 * a30, b09 = a21 * a32 - a22 * a31;
       const b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
       let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-      if (!det) return M4.identity();
+      if (!det) {
+        o.set(M4.identity());
+        return o;
+      }
       det = 1 / det;
       o[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
       o[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
@@ -131,6 +188,9 @@
       o[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
       o[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
       return o;
+    },
+    invert(a) {
+      return M4.invertOut(new Float32Array(16), a);
     },
     transformPoint(m, p) {
       const x = p[0], y = p[1], z = p[2];

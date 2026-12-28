@@ -60,13 +60,33 @@
 
       this.qualityKey = 'high';
       this.q = RP.QUALITY.high;
+      const isTouchCapable = ('ontouchstart' in global) || (navigator.maxTouchPoints > 0);
+      const hasFineHover = global.matchMedia && global.matchMedia('(hover: hover) and (pointer: fine)').matches;
+      this.isMobile = isTouchCapable && !hasFineHover;
+      this._perfLevel = 0; this._perfAccT = 0; this._perfFrames = 0;
       this.themeKey = 'golden';
       this.theme = RP.THEMES.golden;
       this.fogColor = [0.5, 0.3, 0.2];
 
+      // Pre-allocated scratch matrices/vectors/uniforms to avoid per-frame GC stalls
+      this._mView = M4.identity(); this._mProj = M4.identity(); this._mViewProj = M4.identity();
+      this._mReflView = M4.identity(); this._mReflVP = M4.identity();
+      this._mInvVP = M4.identity(); this._mReflInvVP = M4.identity();
+      this._mLightView = M4.identity(); this._mLightProj = M4.identity(); this._mLightVP = M4.identity();
+      this._mCarBase = M4.identity(); this._mCarBody = M4.identity();
+      this._mRotX = M4.identity(); this._mRotY = M4.identity(); this._mRotZ = M4.identity();
+      this._mWheelT = M4.identity(); this._mWheelR = M4.identity();
+      this._mWheelTmp = M4.identity(); this._mWheelModel = M4.identity();
+      this._eye = [0, 4, 10]; this._tgt = [0, 1, 0]; this._up = [0, 1, 0]; this._rUp = [0, -1, 0];
+      this._rEye = [0, -4, 10]; this._rTgt = [0, -1, 0]; this._lEye = [0, 100, 0]; this._lTgt = [0, 0, 0];
+      this._basisR = [1, 0, 0]; this._basisU = [0, 1, 0]; this._basisB = [0, 0, 1]; this._basisP = [0, 0, 0];
+      this._sunScreen = [0.5, 0.5, 0]; this._focus = [0, 0, 0];
+      this._uAtmo = {}; this._uShadow = { uShadowMap: 1, uLightVP: this._mLightVP, uShadowTexel: 1 / 1024, uShadowOn: 1 };
+      this._uLamp = {}; this._uCarPaint = {}; this._uComp = {};
+
       this.p = this._buildPrograms();
       // procedurally baked PBR texture array (albedo+height / normal+roughness per material)
-      this.pbr = global.RPBR.build(gl, 512, Math.min(4, this.q.aniso));
+      this.pbr = global.RPBR.build(gl, 512, Math.min(4, this._effQuality().aniso));
       this.lutTex = null; this._buildLut();
       this.atlas = this._createAtlas();
       this.white = this._solidTex(255, 255, 255);
@@ -143,6 +163,18 @@
       } catch (e) { console.warn('LUT bake failed:', e); this.lutTex = null; }
     }
 
+    _effQuality() {
+      const q = this.q;
+      if (!this.isMobile) return q;
+      if (q.key === 'high') {
+        return { key: q.key, label: q.label, ssaa: 1.0, maxW: 1280, dprMax: 1.05, shadow: 1024, particles: 0.5, aniso: 2, bloomLevels: 4, fx: 0.55, refl: 1, reflScale: 0.25, godray: 1, raysSteps: 10 };
+      }
+      if (q.key === 'ultra') {
+        return { key: q.key, label: q.label, ssaa: 1.0, maxW: 1600, dprMax: 1.25, shadow: 1536, particles: 0.7, aniso: 4, bloomLevels: 5, fx: 0.75, refl: 1, reflScale: 0.32, godray: 1, raysSteps: 14 };
+      }
+      return { key: q.key, label: q.label, ssaa: 1.2, maxW: 2560, dprMax: 1.5, shadow: 2048, particles: 0.85, aniso: 8, bloomLevels: 5, fx: 0.85, refl: 1, reflScale: 0.42, godray: 1, raysSteps: 20 };
+    }
+
     setTheme(key) {
       if (!RP.THEMES[key]) key = 'golden';
       if (key === this.themeKey && this.theme) return;
@@ -150,7 +182,7 @@
       const th = this.theme = RP.THEMES[key];
       this.fogColor = [lerp(th.skyHorizon[0], th.sunGlow[0], 0.22), lerp(th.skyHorizon[1], th.sunGlow[1], 0.22), lerp(th.skyHorizon[2], th.sunGlow[2], 0.22)];
       this._buildLut();
-      if (this.shadow.size) this._ensureShadow(Math.min(this.q.shadow, this.maxTex));
+      if (this.shadow.size) this._ensureShadow(Math.min(this._effQuality().shadow, this.maxTex));
     }
 
     setQuality(key) {
@@ -158,6 +190,7 @@
       if (key === this.qualityKey && this.scene) return;
       this.qualityKey = key;
       this.q = RP.QUALITY[key];
+      this._perfLevel = 0; this._perfAccT = 0; this._perfFrames = 0;
       this.resizeIfNeeded(true);
     }
 
@@ -184,7 +217,7 @@
     }
 
     _resize(force) {
-      const cv = this.canvas, gl = this.gl, q = this.q;
+      const cv = this.canvas, gl = this.gl, q = this._effQuality();
       const cw0 = Math.max(64, cv.clientWidth || cv.width || 960), ch0 = Math.max(64, cv.clientHeight || cv.height || 540);
       const dpr = Math.max(1, Math.min(global.devicePixelRatio || 1, 3));
       if (!force && cw0 === this.cssW && ch0 === this.cssH && dpr === this.dpr) return;
@@ -379,7 +412,7 @@
       }
       // ---- car emitters ----
       if (dt <= 0 || state.menu || state.fxFreeze) return;
-      const budget = q.particles;
+      const budget = this._effQuality().particles;
       for (let ci = 0; ci < cars.length && ci < MAX_CARS; ci++) {
         const car = cars[ci];
         let fx = this.carFx[ci];
@@ -560,28 +593,36 @@
         const oz = Math.sin(t * 39.7 + 2.1) * sh;
         px += ox; py += oy; pz += oz; tx += ox * 0.6; ty += oy * 0.6; tz += oz * 0.6;
       }
-      this.camPos = [px, py, pz];
+      this.camPos[0] = px; this.camPos[1] = py; this.camPos[2] = pz;
       const aspect = this.sceneW / Math.max(1, this.sceneH);
-      const view = M4.lookAt([px, py, pz], [tx, ty, tz], [0, 1, 0]);
-      const proj = M4.perspective(cam.fov * Math.PI / 180, aspect, 0.1, 5200);
-      this.viewProj = M4.mul(proj, view);
+      this._eye[0] = px; this._eye[1] = py; this._eye[2] = pz;
+      this._tgt[0] = tx; this._tgt[1] = ty; this._tgt[2] = tz;
+      M4.lookAtOut(this._mView, this._eye, this._tgt, this._up);
+      M4.perspectiveOut(this._mProj, cam.fov * Math.PI / 180, aspect, 0.1, 5200);
+      M4.mulOut(this._mViewProj, this._mProj, this._mView);
+      this.viewProj = this._mViewProj;
       // mirrored camera for the planar reflection (mirror about the road plane y = 0)
-      const rEye = [px, -py, pz], rTgt = [tx, -ty, tz];
-      this.reflCamPos = rEye;
-      this.reflVP = M4.mul(proj, M4.lookAt(rEye, rTgt, [0, -1, 0]));
+      this._rEye[0] = px; this._rEye[1] = -py; this._rEye[2] = pz;
+      this._rTgt[0] = tx; this._rTgt[1] = -ty; this._rTgt[2] = tz;
+      this.reflCamPos = this._rEye;
+      M4.lookAtOut(this._mReflView, this._rEye, this._rTgt, this._rUp);
+      M4.mulOut(this._mReflVP, this._mProj, this._mReflView);
+      this.reflVP = this._mReflVP;
     }
 
     _updateShadowVP(focus) {
       const th = this.theme, L = th.sunDir, R = th.shadowRange, size = this.shadow.size;
-      const eye = [focus[0] + L[0] * 170, L[1] * 170, focus[2] + L[2] * 170];
-      const lv = M4.lookAt(eye, [focus[0], 0, focus[2]], [0, 1, 0]);
+      this._lEye[0] = focus[0] + L[0] * 170; this._lEye[1] = L[1] * 170; this._lEye[2] = focus[2] + L[2] * 170;
+      this._lTgt[0] = focus[0]; this._lTgt[1] = 0; this._lTgt[2] = focus[2];
+      const lv = M4.lookAtOut(this._mLightView, this._lEye, this._lTgt, this._up);
       const texel = 2 * R / size;
       const px = lv[0] * focus[0] + lv[8] * focus[2] + lv[12];
       const py = lv[1] * focus[0] + lv[9] * focus[2] + lv[13];
       lv[12] += Math.round(px / texel) * texel - px;
       lv[13] += Math.round(py / texel) * texel - py;
-      const proj = M4.ortho(-R, R, -R, R, 12, 330);
-      this.lightVP = M4.mul(proj, lv);
+      const proj = M4.orthoOut(this._mLightProj, -R, R, -R, R, 12, 330);
+      M4.mulOut(this._mLightVP, proj, lv);
+      this.lightVP = this._mLightVP;
     }
 
     _updateLamps(cars) {
@@ -637,38 +678,53 @@
     }
 
     _atmoU() {
-      const th = this.theme;
-      return {
-        uCamPos: this.camPos, uSunDir: th.sunDir, uSunLight: th.sunLight, uSkyZenith: th.skyZenith,
-        uSkyHorizon: th.skyHorizon, uSkyGround: th.skyGround, uSunGlow: th.sunGlow, uFogColor: this.fogColor,
-        uFogDensity: th.fogDensity, uAmbientSky: th.ambientSky, uAmbientGround: th.ambientGround
-      };
+      const th = this.theme, u = this._uAtmo;
+      u.uCamPos = this.camPos; u.uSunDir = th.sunDir; u.uSunLight = th.sunLight; u.uSkyZenith = th.skyZenith;
+      u.uSkyHorizon = th.skyHorizon; u.uSkyGround = th.skyGround; u.uSunGlow = th.sunGlow; u.uFogColor = this.fogColor;
+      u.uFogDensity = th.fogDensity; u.uAmbientSky = th.ambientSky; u.uAmbientGround = th.ambientGround;
+      return u;
     }
-    _shadowU() { return { uShadowMap: 1, uLightVP: this.lightVP, uShadowTexel: 1 / this.shadow.size, uShadowOn: 1 }; }
-    _lampU() { return { uLampPos: this.lampPos, uLampDir: this.lampDir, uLampPow: this.lampPow }; }
+    _shadowU() {
+      const u = this._uShadow;
+      u.uShadowMap = 1; u.uLightVP = this.lightVP; u.uShadowTexel = 1 / this.shadow.size; u.uShadowOn = 1;
+      return u;
+    }
+    _lampU() {
+      const u = this._uLamp;
+      u.uLampPos = this.lampPos; u.uLampDir = this.lampDir; u.uLampPow = this.lampPow;
+      return u;
+    }
 
     _sunScreenU() {
-      const th = this.theme, sun = th.sunDir, m = this.viewProj;
+      const th = this.theme, sun = th.sunDir, m = this.viewProj, out = this._sunScreen;
       const x = this.camPos[0] + sun[0] * 1000, y = this.camPos[1] + sun[1] * 1000, z = this.camPos[2] + sun[2] * 1000;
       const cx = m[0] * x + m[4] * y + m[8] * z + m[12], cy = m[1] * x + m[5] * y + m[9] * z + m[13], cw = m[3] * x + m[7] * y + m[11] * z + m[15];
-      if (cw <= 0.001) return [0.5, 0.5, 0];
+      if (cw <= 0.001) { out[0] = 0.5; out[1] = 0.5; out[2] = 0; return out; }
       const nx = cx / cw, ny = cy / cw;
       const edge = 1 - Math.max(Math.abs(nx), Math.abs(ny));
       const inten = th.flare * clamp(edge * 3.2, 0, 1) * (sun[1] > -0.04 ? 1 : 0);
-      return [nx * 0.5 + 0.5, ny * 0.5 + 0.5, inten];
+      out[0] = nx * 0.5 + 0.5; out[1] = ny * 0.5 + 0.5; out[2] = inten;
+      return out;
     }
 
     // ------------------------------------------------------------------ car transforms
     _carBase(car) {
       const h = car.heading, c = Math.cos(h), s = Math.sin(h);
-      return M4.fromBasis([-s, 0, c], [0, 1, 0], [-c, 0, -s], [car.x, 0, car.z]);
+      const r = this._basisR, b = this._basisB, p = this._basisP;
+      r[0] = -s; r[1] = 0; r[2] = c;
+      b[0] = -c; b[1] = 0; b[2] = -s;
+      p[0] = car.x; p[1] = 0; p[2] = car.z;
+      return M4.fromBasisOut(this._mCarBase, r, this._basisU, b, p);
     }
     _carBody(car) {
       const base = this._carBase(car);
       const roll = clamp((car.aySmooth || 0) * 0.0115, -0.058, 0.058);
       const pitch = clamp((car.axSmooth || 0) * 0.0075, -0.042, 0.032);
       if (Math.abs(roll) < 0.0005 && Math.abs(pitch) < 0.0005) return base;
-      return M4.mul(base, M4.mul(M4.rotX(pitch), M4.rotZ(roll)));
+      M4.rotXOut(this._mRotX, pitch);
+      M4.rotZOut(this._mRotZ, roll);
+      M4.mulOut(this._mWheelTmp, this._mRotX, this._mRotZ);
+      return M4.mulOut(this._mCarBody, base, this._mWheelTmp);
     }
 
     _fxState(car) {
@@ -709,7 +765,10 @@
       }
       gl.useProgram(p.prog);
       gl.uniformMatrix4fv(p.u.uLightVP, false, this.lightVP);
+      const maxDist2 = (this.theme.shadowRange + 8) * (this.theme.shadowRange + 8);
       for (const car of cars) {
+        const dx = car.x - focus[0], dz = car.z - focus[2];
+        if (dx * dx + dz * dz > maxDist2) continue;
         gl.uniformMatrix4fv(p.u.uModel, false, this._carBase(car));
         for (const part of this.car.parts) {
           gl.bindVertexArray(part.mesh.vao);
@@ -743,11 +802,12 @@
       gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
       let pr = p.sky;
       gl.useProgram(pr.prog);
-      this._setU(pr, Object.assign({}, atmo, {
-        uInvViewProj: M4.invert(this.viewProj), uTime: this.time,
+      this._setU(pr, atmo);
+      this._setU(pr, {
+        uInvViewProj: M4.invertOut(this._mInvVP, this.viewProj), uTime: this.time,
         uCloudLit: th.cloudLit, uCloudDark: th.cloudDark, uCloudCover: th.cloudCover, uCloudScale: th.cloudScale,
         uCloudSpeed: th.cloudSpeed, uStars: th.stars, uSunDisc: th.sunDisc
-      }));
+      });
       gl.bindVertexArray(null);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
@@ -755,35 +815,42 @@
       // ---- terrain (PBR grass / soil detail) ----
       pr = p.terrain; gl.useProgram(pr.prog);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.white);
-      this._setU(pr, Object.assign({ uViewProj: this.viewProj, uTime: this.time, uPbr: TU_PBR }, atmo, shU, lampU));
+      this._setU(pr, atmo); this._setU(pr, shU); this._setU(pr, lampU);
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, this.viewProj);
+      gl.uniform1f(pr.u.uTime, this.time);
+      gl.uniform1i(pr.u.uPbr, TU_PBR);
       gl.bindVertexArray(this.world.terrain.vao);
       gl.drawElements(gl.TRIANGLES, this.world.terrain.count, gl.UNSIGNED_INT, 0);
       this.stats.draws++; this.stats.tris += this.world.terrain.triCount;
 
       // ---- ocean ----
       pr = p.ocean; gl.useProgram(pr.prog);
-      this._setU(pr, Object.assign({ uViewProj: this.viewProj, uTime: this.time }, atmo));
+      this._setU(pr, atmo);
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, this.viewProj);
+      gl.uniform1f(pr.u.uTime, this.time);
       gl.bindVertexArray(this.world.ocean.vao);
       gl.drawElements(gl.TRIANGLES, this.world.ocean.count, gl.UNSIGNED_INT, 0);
       this.stats.draws++;
 
       // ---- mountains ----
       pr = p.mountain; gl.useProgram(pr.prog);
-      this._setU(pr, Object.assign({ uViewProj: this.viewProj }, atmo));
+      this._setU(pr, atmo);
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, this.viewProj);
       gl.bindVertexArray(this.world.mountains.vao);
       gl.drawElements(gl.TRIANGLES, this.world.mountains.count, gl.UNSIGNED_INT, 0);
       this.stats.draws++; this.stats.tris += this.world.mountains.triCount;
 
       // ---- world program: road (PBR + planar reflection), runoff, props (PBR concrete), start pods ----
       pr = p.world; gl.useProgram(pr.prog);
-      const reflOn = (this.q.refl && this.refl.fbo) ? 1 : 0;
-      this._setU(pr, Object.assign({
+      const reflOn = (this.q.refl && this.refl.fbo && this._perfLevel < 2) ? 1 : 0;
+      this._setU(pr, atmo); this._setU(pr, shU); this._setU(pr, lampU);
+      this._setU(pr, {
         uViewProj: this.viewProj, uBaseColor: [1, 1, 1], uMetallicBias: 0, uRoughnessBias: 0,
         uAtlas: TU_ATLAS, uTime: this.time, uNightLights: th.nightLights, uTrackLength: this.track.length,
         uPbr: TU_PBR, uRefl: TU_REFL, uReflVP: this.reflVP, uReflOn: reflOn,
         uWetness: th.wetness !== undefined ? th.wetness : 0.5,
         uReflStrength: th.reflStrength !== undefined ? th.reflStrength : 0.85
-      }, atmo, shU, lampU));
+      });
       gl.uniform1i(pr.u.uMode, 1);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.white);
       gl.bindVertexArray(this.world.road.vao);
@@ -827,7 +894,10 @@
       const gl = this.gl, pr = this.p.inst, groups = this.world.instanced;
       if (!groups || !groups.length) return;
       gl.useProgram(pr.prog);
-      this._setU(pr, Object.assign({ uViewProj: vp, uTime: this.time, uNightLights: th.nightLights }, atmo, this._shadowU()));
+      this._setU(pr, atmo); this._setU(pr, this._shadowU());
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, vp);
+      gl.uniform1f(pr.u.uTime, this.time);
+      gl.uniform1f(pr.u.uNightLights, th.nightLights);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.white);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.shadow.tex);
       for (const g of groups) {
@@ -840,7 +910,7 @@
     // Planar reflection pass: render sky, mountains, props, instanced props and cars from the camera mirrored about y = 0
     _drawReflection(state, cars) {
       const gl = this.gl, th = this.theme, p = this.p, rf = this.refl;
-      if (!this.q.refl || !rf || !rf.fbo) return;
+      if (!this.q.refl || !rf || !rf.fbo || this._perfLevel >= 2) return;
       gl.bindFramebuffer(gl.FRAMEBUFFER, rf.fbo);
       gl.viewport(0, 0, rf.w, rf.h);
       const fc = this.fogColor;
@@ -859,28 +929,31 @@
       gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
       let pr = p.sky;
       gl.useProgram(pr.prog);
-      this._setU(pr, Object.assign({}, reflAtmo, {
-        uInvViewProj: M4.invert(this.reflVP), uTime: this.time,
+      this._setU(pr, reflAtmo);
+      this._setU(pr, {
+        uInvViewProj: M4.invertOut(this._mReflInvVP, this.reflVP), uTime: this.time,
         uCloudLit: th.cloudLit, uCloudDark: th.cloudDark, uCloudCover: th.cloudCover, uCloudScale: th.cloudScale,
         uCloudSpeed: th.cloudSpeed, uStars: th.stars, uSunDisc: th.sunDisc
-      }));
+      });
       gl.bindVertexArray(null);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
 
       // mountains across the bay
       pr = p.mountain; gl.useProgram(pr.prog);
-      this._setU(pr, Object.assign({ uViewProj: this.reflVP }, reflAtmo));
+      this._setU(pr, reflAtmo);
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, this.reflVP);
       gl.bindVertexArray(this.world.mountains.vao);
       gl.drawElements(gl.TRIANGLES, this.world.mountains.count, gl.UNSIGNED_INT, 0);
 
       // static props (stands, pit building, gantry, boards, barriers)
       pr = p.world; gl.useProgram(pr.prog);
-      this._setU(pr, Object.assign({
+      this._setU(pr, reflAtmo); this._setU(pr, shU);
+      this._setU(pr, {
         uViewProj: this.reflVP, uBaseColor: [1, 1, 1], uMetallicBias: 0, uRoughnessBias: 0,
         uAtlas: TU_ATLAS, uPbr: TU_PBR, uTime: this.time, uNightLights: th.nightLights, uTrackLength: this.track.length,
         uRefl: TU_REFL, uReflVP: IDENT, uReflOn: 0, uWetness: 0, uReflStrength: 0
-      }, reflAtmo, shU));
+      });
       gl.uniform1i(pr.u.uMode, 0);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlas);
       gl.bindVertexArray(this.world.world.vao);
@@ -890,8 +963,8 @@
         gl.drawElements(gl.TRIANGLES, this.podMesh.count, gl.UNSIGNED_INT, 0);
       }
 
-      // instanced props (trees, crowd, tyres)
-      this._drawInstanced(this.reflVP, reflAtmo, th, false);
+      // instanced props (trees, crowd, tyres) — skip on mobile in the blurry road reflection pass
+      if (!this.isMobile) this._drawInstanced(this.reflVP, reflAtmo, th, false);
 
       // cars: bodywork only (wheels stay out of the reflection to keep the pass light)
       this._drawCars(cars, reflAtmo, shU, this.reflVP, true);
@@ -903,19 +976,22 @@
       const gl = this.gl, p = this.p.car, th = this.theme;
       const count = !bodyOnly;
       gl.useProgram(p.prog);
-      this._setU(p, Object.assign({ uViewProj: vp || this.viewProj, uShadowMap: TU_SHADOW, uPbr: TU_PBR }, atmo, shU, {
-        uCarNight: th.nightLights, uShadowStrength: 1.0
-      }));
+      this._setU(p, atmo); this._setU(p, shU);
+      gl.uniformMatrix4fv(p.u.uViewProj, false, vp || this.viewProj);
+      gl.uniform1i(p.u.uShadowMap, TU_SHADOW);
+      gl.uniform1i(p.u.uPbr, TU_PBR);
+      gl.uniform1f(p.u.uCarNight, th.nightLights);
+      gl.uniform1f(p.u.uShadowStrength, 1.0);
+      const cp = this._uCarPaint;
       for (let ci = 0; ci < cars.length; ci++) {
         const car = cars[ci];
         const liv = LIV[((car.colorSet | 0) % LIV.length + LIV.length) % LIV.length];
         const metal = METALS[((car.colorSet | 0) % METALS.length + METALS.length) % METALS.length];
         const brake = clamp(0.42 + (car.brakeOut || 0) * 2.4 + (car.braking ? 0.5 : 0), 0.35, 3.4);
         const head = th.headLight * (car.isPlayer ? 1.15 : 1.0);
-        this._setU(p, {
-          uPaintA: liv.a, uPaintB: liv.b, uPaintC: liv.c, uMetalColor: metal,
-          uBrakeLight: brake, uHeadLight: head
-        });
+        cp.uPaintA = liv.a; cp.uPaintB = liv.b; cp.uPaintC = liv.c; cp.uMetalColor = metal;
+        cp.uBrakeLight = brake; cp.uHeadLight = head;
+        this._setU(p, cp);
         const base = this._carBase(car);
         const body = this._carBody(car);
         gl.uniformMatrix4fv(p.u.uModel, false, body);
@@ -929,19 +1005,23 @@
         // wheels
         const steer = car.frontWheelAngle || 0;
         const spin = -(car.wheelRot || 0) - this._carWheelSpin(car);
-        const wheels = [
-          { x: -0.845, z: -1.50, front: true, set: this.car.wheelF },
-          { x: 0.845, z: -1.50, front: true, set: this.car.wheelF },
-          { x: -0.845, z: 1.22, front: false, set: this.car.wheelR },
-          { x: 0.845, z: 1.22, front: false, set: this.car.wheelR }
-        ];
-        for (const w of wheels) {
-          const T = M4.translation(w.x, 0.355, w.z);
-          let R = M4.rotX(spin);
-          if (w.front) R = M4.mul(M4.rotY(-steer), R);
-          const m = M4.mul(base, M4.mul(T, R));
+        for (let wi = 0; wi < 4; wi++) {
+          const wx = (wi & 1) ? 0.845 : -0.845;
+          const front = wi < 2;
+          const wz = front ? -1.50 : 1.22;
+          const set = front ? this.car.wheelF : this.car.wheelR;
+          M4.translationOut(this._mWheelT, wx, 0.355, wz);
+          M4.rotXOut(this._mRotX, spin);
+          if (front) {
+            M4.rotYOut(this._mRotY, -steer);
+            M4.mulOut(this._mWheelR, this._mRotY, this._mRotX);
+          } else {
+            this._mWheelR.set(this._mRotX);
+          }
+          M4.mulOut(this._mWheelTmp, this._mWheelT, this._mWheelR);
+          const m = M4.mulOut(this._mWheelModel, base, this._mWheelTmp);
           gl.uniformMatrix4fv(p.u.uModel, false, m);
-          for (const part of w.set) {
+          for (const part of set) {
             gl.uniform1i(p.u.uMatId, part.matId);
             gl.bindVertexArray(part.mesh.vao);
             gl.drawElements(gl.TRIANGLES, part.mesh.count, gl.UNSIGNED_INT, 0);
@@ -1007,7 +1087,8 @@
     _godrays(sun) {
       const gl = this.gl, rf = this.rays, th = this.theme, pr = this.p.godray;
       if (!rf) return;
-      const active = !!this.q.godray && (th.godray || 0) > 0.001 && sun[2] > 0.001;
+      const eq = this._effQuality();
+      const active = !!eq.godray && this._perfLevel < 1 && (th.godray || 0) > 0.001 && sun[2] > 0.001;
       gl.bindFramebuffer(gl.FRAMEBUFFER, rf.fbo);
       gl.viewport(0, 0, rf.w, rf.h);
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(false);
@@ -1025,7 +1106,7 @@
       gl.uniform2f(pr.u.uSun, clamp(sun[0], 0.06, 0.94), clamp(sun[1], 0.05, 0.95));
       gl.uniform1f(pr.u.uAspect, rf.w / rf.h);
       gl.uniform1f(pr.u.uStrength, (th.godray || 0) * (0.45 + 0.55 * Math.min(1, sun[2] * 1.5)));
-      gl.uniform1f(pr.u.uSteps, this.q.raysSteps || 20);
+      gl.uniform1f(pr.u.uSteps, eq.raysSteps || 20);
       gl.uniform1f(pr.u.uThreshold, th.godrayThreshold !== undefined ? th.godrayThreshold : 0.95);
       gl.uniform1f(pr.u.uTime, this.time);
       gl.bindVertexArray(null);
@@ -1182,18 +1263,18 @@
         boostFx = car.boostFx || 0;
         if (state.paused) { speedBlur *= 0.3; }
       }
-      const raysOn = (this.q.godray && this.rays) ? 1.0 : 0.0;
+      const raysOn = (this.q.godray && this.rays && this._perfLevel < 1) ? 1.0 : 0.0;
       const lutOn = this.lutTex ? 1.0 : 0.0;
-      this._setU(pr, {
-        uScene: 0, uBloom: 1, uRays: TU_RAYS, uLUT: TU_LUT,
-        uRaysStrength: raysOn, uLutOn: lutOn,
-        uResolution: [this.sceneW, this.sceneH], uTime: this.time,
-        uExposure: th.exposure, uSpeedBlur: speedBlur, uBoost: boostFx, uBloomStrength: th.bloom,
-        uSaturation: th.saturation, uContrast: th.contrast, uVignette: th.vignette,
-        uFade: state.fade !== undefined ? state.fade : 1, uGrain: th.grain,
-        uShadowTint: th.shadowTint, uHighlightTint: th.highlightTint, uSunScreen: this._sunScreenU(),
-        uChromatic: th.chromatic, uAntialias: 1.0
-      });
+      const uc = this._uComp;
+      uc.uScene = 0; uc.uBloom = 1; uc.uRays = TU_RAYS; uc.uLUT = TU_LUT;
+      uc.uRaysStrength = raysOn; uc.uLutOn = lutOn;
+      uc.uResolution = [this.sceneW, this.sceneH]; uc.uTime = this.time;
+      uc.uExposure = th.exposure; uc.uSpeedBlur = speedBlur; uc.uBoost = boostFx; uc.uBloomStrength = th.bloom;
+      uc.uSaturation = th.saturation; uc.uContrast = th.contrast; uc.uVignette = th.vignette;
+      uc.uFade = state.fade !== undefined ? state.fade : 1; uc.uGrain = th.grain;
+      uc.uShadowTint = th.shadowTint; uc.uHighlightTint = th.highlightTint; uc.uSunScreen = this._sunScreenU();
+      uc.uChromatic = th.chromatic; uc.uAntialias = 1.0;
+      this._setU(pr, uc);
       gl.bindVertexArray(null);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.activeTexture(gl.TEXTURE0);
@@ -1204,6 +1285,17 @@
       const gl = this.gl;
       dt = Math.min(Math.max(dt || 0, 0), 0.06);
       this.time += dt;
+      if (this.isMobile && !state.paused && dt > 0) {
+        this._perfAccT += dt;
+        this._perfFrames++;
+        if (this._perfAccT >= 1.6) {
+          const avgFps = this._perfFrames / this._perfAccT;
+          if (avgFps < 28 && this._perfLevel < 2) this._perfLevel = 2;
+          else if (avgFps < 38 && this._perfLevel < 1) this._perfLevel = 1;
+          else if (avgFps > 50 && this._perfLevel > 0) this._perfLevel--;
+          this._perfAccT = 0; this._perfFrames = 0;
+        }
+      }
       this.setTheme(state.theme || this.themeKey);
       this.setQuality(state.quality || this.qualityKey);
       this.resizeIfNeeded(false);
@@ -1217,10 +1309,12 @@
 
       // shadow focus ahead of the action
       const pc = state.player || cars[0];
-      let focus = [0, 0, 0];
+      const focus = this._focus;
       if (pc) {
         const sp = clamp(Math.abs(pc.speed || 0) / 60, 0, 1);
-        focus = [pc.x + Math.cos(pc.heading) * 14 * sp, 0, pc.z + Math.sin(pc.heading) * 14 * sp];
+        focus[0] = pc.x + Math.cos(pc.heading) * 14 * sp; focus[1] = 0; focus[2] = pc.z + Math.sin(pc.heading) * 14 * sp;
+      } else {
+        focus[0] = 0; focus[1] = 0; focus[2] = 0;
       }
       this._drawShadow(cars, focus);
       this._drawScene(state, cars);
