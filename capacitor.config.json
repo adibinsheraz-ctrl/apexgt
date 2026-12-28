@@ -1,0 +1,12 @@
+{
+  "appId": "com.adibinsheraz.apexgt",
+  "appName": "APEX GT",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false,
+    "backgroundColor": "#04060a"
+  }
+}

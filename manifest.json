@@ -1,0 +1,19 @@
+{
+  "name": "APEX GT — Aurelia Coast Circuit",
+  "short_name": "APEX GT",
+  "description": "WebGL2 Grand Touring racing game by Adi Bin Sheraz.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#04060a",
+  "theme_color": "#07090c",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

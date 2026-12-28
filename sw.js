@@ -1,9 +1,11 @@
 /* APEX GT — local asset cache service worker for smooth low-end & offline play */
-const CACHE_NAME = 'apexgt-cache-v1';
+const CACHE_NAME = 'apexgt-cache-v2';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './manifest.json',
+  './icon.svg',
   './js/math.js',
   './js/track.js',
   './js/physics.js',
