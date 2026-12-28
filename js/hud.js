@@ -137,10 +137,8 @@
       const off = document.createElement('canvas'); off.width = S; off.height = S;
       const c = off.getContext('2d');
 
-      // glass disc
-      const g = c.createRadialGradient(cx, cy - 70, 30, cx, cy, R);
-      g.addColorStop(0, 'rgba(20,27,38,.86)'); g.addColorStop(.68, 'rgba(9,12,18,.8)'); g.addColorStop(1, 'rgba(5,7,11,.88)');
-      c.beginPath(); c.arc(cx, cy, R, 0, TAU); c.fillStyle = g; c.fill();
+      // glass disc (flat solid surface, zero gradients)
+      c.beginPath(); c.arc(cx, cy, R, 0, TAU); c.fillStyle = 'rgba(10,14,20,.86)'; c.fill();
       c.lineWidth = 2.5; c.strokeStyle = 'rgba(255,255,255,.16)'; c.stroke();
       c.beginPath(); c.arc(cx, cy, R - 10, 0, TAU); c.lineWidth = 1; c.strokeStyle = 'rgba(255,255,255,.06)'; c.stroke();
 
@@ -181,16 +179,9 @@
       c.fillStyle = 'rgba(255,255,255,.48)';
       c.fillText('K M / H', cx, cy + 80);
 
-      // cached gear badge gradients
-      const gy = cy + 104, gh = 50;
-      const gGold = c.createLinearGradient(0, gy, 0, gy + gh);
-      gGold.addColorStop(0, 'rgba(244,193,80,.96)'); gGold.addColorStop(1, 'rgba(207,146,32,.94)');
-      const gBoost = c.createLinearGradient(0, gy, 0, gy + gh);
-      gBoost.addColorStop(0, 'rgba(85,220,255,.95)'); gBoost.addColorStop(1, 'rgba(38,150,196,.92)');
-
       this._tachBg = off;
-      this._gearGradGold = gGold;
-      this._gearGradBoost = gBoost;
+      this._gearGradGold = '#f4c150';
+      this._gearGradBoost = '#55dcff';
     },
 
     drawTach(car, race, now) {
@@ -338,7 +329,7 @@
           }
           html += '<li class="brow' + (c === car ? ' me' : '') + (c.finished ? ' fl' : '') + '">' +
             '<span class="p">' + (i + 1) + '</span>' +
-            '<span class="chip" style="background:linear-gradient(180deg,' + liv.a + ' 0 62%,' + liv.b + ' 62% 82%,' + liv.c + ' 82%)"></span>' +
+            '<span class="chip" style="background:' + liv.a + ';border-bottom:2px solid ' + liv.b + '"></span>' +
             '<span class="n">' + c.name + '</span><span class="g">' + gap + '</span></li>';
         }
         if (html !== this._lastBoard) { els.board.innerHTML = html; this._lastBoard = html; }

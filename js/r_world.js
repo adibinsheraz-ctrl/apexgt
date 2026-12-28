@@ -190,7 +190,7 @@
       addFrameBox(wb, F, [latInner - 0.12, 4.22, 0], [0.46, 0.42, bayLen - 1.4], cWallB, mConc);
       addFrameBox(wb, F, [latInner - 0.1, 4.62, 0], [0.16, 0.2, bayLen - 2.2], teamCols[b % 12], [0.4, 0.2, 0.15, 0]);
       addBoard(wb, F, latInner - 0.22, 5.12, 0, bayLen - 2.6, 0.78, -1, 0, rects.strips[(b * 5 + 3) % 13], { back: false, emis: 0.2 });
-      addFrameBox(wb, F, [latInner - 0.04, 6.12, 0], [0.14, 1.0, bayLen - 1.2], col('#0e1c30'), [0.06, 0.72, 0, 0]);
+      addFrameBox(wb, F, [latInner - 0.04, 6.12, 0], [0.14, 1.0, bayLen - 1.2], col('#0e1c30'), [0.08, 0.14, -2.0, 0]);
       for (let m = 0; m <= 4; m++) addFrameBox(wb, F, [latInner - 0.13, 6.12, -(bayLen - 1.2) / 2 + m * (bayLen - 1.2) / 4], [0.1, 1.12, 0.09], col('#aeb6c2'), [0.3, 0.7, 0, 0]);
       addFrameBox(wb, F, [latInner + depth / 2 - 1.1, H + 0.22, 0], [depth + 3.4, 0.36, bayLen + 0.04], cRoof, mConc, { topColor: col('#f4f3ef') });
       addFrameBox(wb, F, [latInner - 2.75, H + 0.54, 0], [0.22, 0.46, bayLen + 0.04], cSteel, mMetal);
@@ -320,6 +320,146 @@
     }
   }
 
+  // ---------------------------------------------------------------- cloth flags & canopies (animated cloth folds)
+  function addClothFlag(wb, x, y, z, yaw, w, h, color) {
+    const poleC = col('#c8ccd4');
+    wb.addCylinder([x, y, z], [x, y + h + 3.8, z], 0.065, 0.04, 6, poleC, [0.3, 0.7, 0, 0]);
+    const nx = 6, ny = 4, dx = Math.cos(yaw), dz = Math.sin(yaw);
+    const rn = [-dz, 0, dx], mCloth = [0.85, 0.0, -1.0, 0.0];
+    const base = wb.vertexCount;
+    for (let j = 0; j <= ny; j++) {
+      const v = j / ny, py = y + 3.8 + (1 - v) * h;
+      for (let i = 0; i <= nx; i++) {
+        const u = i / nx;
+        const px = x + dx * (u * w + 0.06), pz = z + dz * (u * w + 0.06);
+        wb._v([px, py, pz], rn, u, v, color, mCloth);
+      }
+    }
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const a = base + j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
+      wb.idx.push(a, b, c, b, d, c);
+    }
+  }
+
+  function addClothCanopy(wb, x, y, z, yaw, w, d, sag, color) {
+    const nx = 6, nz = 4;
+    const cx = Math.cos(yaw), sz = Math.sin(yaw);
+    const rx = -sz, rz = cx, mCloth = [0.88, 0.0, -1.0, 0.0];
+    const base = wb.vertexCount;
+    for (let j = 0; j <= nz; j++) {
+      const v = j / nz, lz = (v - 0.5) * d;
+      for (let i = 0; i <= nx; i++) {
+        const u = i / nx, lx = (u - 0.5) * w;
+        const edgePin = Math.sin(u * Math.PI) * Math.sin(v * Math.PI);
+        const py = y - sag * edgePin;
+        wb._v([x + cx * lx + rx * lz, py, z + sz * lx + rz * lz], [0, 1, 0], u, v, color, mCloth);
+      }
+    }
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const a = base + j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
+      wb.idx.push(a, c, b, b, c, d);
+    }
+    const postC = col('#2b3038'), mMetal = [0.35, 0.65, 0, 0];
+    for (const sx of [-0.48 * w, 0.48 * w]) for (const szp of [-0.48 * d, 0.48 * d]) {
+      const px = x + cx * sx + rx * szp, pz = z + sz * sx + rz * szp;
+      wb.addCylinder([px, y - 3.6, pz], [px, y, pz], 0.08, 0.07, 5, postC, mMetal);
+    }
+  }
+
+  function addClothProps(wb, tr) {
+    const flagCols = [col('#d21c2a'), col('#f4c150'), col('#1858d6'), col('#e8e6e0'), col('#148c4d')];
+    for (let k = 0; k < 10; k++) {
+      const s = -18 + k * 18, F = frameAt(tr, s, tr.wallOffset + 15.8, -1);
+      addClothFlag(wb, F.ox, 0, F.oz, Math.atan2(F.tz, F.tx) + 0.35, 2.3, 1.35, flagCols[k % flagCols.length]);
+    }
+    for (const [s, side, lat, colr] of [[32, 1, tr.wallOffset + 16.5, col('#ece6da')], [78, 1, tr.wallOffset + 16.5, col('#d21c2a')], [330, -1, tr.wallOffset + 15.5, col('#ece6da')], [1110, -1, tr.wallOffset + 15.5, col('#f4c150')]]) {
+      const F = frameAt(tr, s, side * lat, side);
+      addClothCanopy(wb, F.ox, 3.6, F.oz, Math.atan2(F.tz, F.tx), 8.5, 5.2, 0.38, colr);
+    }
+  }
+
+  // ---------------------------------------------------------------- procedural Shape Grammar architecture
+  function buildRivieraBuildings(wb, tr, exclusions) {
+    const rnd = rng32(44021);
+    const palettes = [
+      { wall: col('#dcd4c6'), trim: col('#f0ece4'), roof: col('#9e4e38'), glass: col('#122436') },
+      { wall: col('#d4bfa4'), trim: col('#ebe4d6'), roof: col('#8c4532'), glass: col('#142638') },
+      { wall: col('#e4dfd6'), trim: col('#b9b4aa'), roof: col('#3e4754'), glass: col('#102030') },
+      { wall: col('#c9bca8'), trim: col('#eae5dc'), roof: col('#a6593f'), glass: col('#15283a') }
+    ];
+    const mFacade = [0.78, 0.0, -0.4, 0.0];
+    const mTrim = [0.68, 0.05, 0.0, 0.0];
+    const mGlass = [0.08, 0.14, -2.0, 0.0]; // interior-mapped architectural glazing
+    const mRoof = [0.80, 0.05, 0.0, 0.0];
+
+    // Grammar Production Rules:
+    // Lot -> Podium + Massing(SteppedTower | TwinWing | TerracedVilla)
+    // Massing -> Floors -> FacadeBay(GlazedCurtain | SlabArticulation) + RoofRule(Pergola | Penthouse | HipCap)
+    const addBox = (F, cx, cy, cz, sx, sy, sz, c, mat) => addFrameBox(wb, F, [cx, cy, cz], [sx, sy, sz], c, mat);
+    const applyVolume = (F, cx, baseY, cz, w, d, floors, floorH, pal, rule) => {
+      const H = floors * floorH;
+      addBox(F, cx, baseY + H / 2, cz, w, H, d, pal.wall, mFacade);
+      for (let fl = 1; fl <= floors; fl++) {
+        const sy = baseY + fl * floorH;
+        addBox(F, cx, sy, cz, w + 0.42, 0.24, d + 0.42, pal.trim, mTrim);
+        if (fl < floors || rule !== 'villa') {
+          const wh = floorH * 0.62, wy = baseY + (fl - 0.5) * floorH + 0.08;
+          addBox(F, cx, wy, cz, w + 0.08, wh, d * 0.84, pal.glass, mGlass);
+          addBox(F, cx, wy, cz, w * 0.84, wh, d + 0.08, pal.glass, mGlass);
+        }
+      }
+      const roofY = baseY + H + 0.22;
+      if (rule === 'penthouse') {
+        addBox(F, cx, roofY + 1.35, cz, w * 0.58, 2.7, d * 0.58, pal.wall, mFacade);
+        addBox(F, cx, roofY + 1.4, cz, w * 0.52, 1.8, d * 0.62, pal.glass, mGlass);
+        addBox(F, cx, roofY + 2.75, cz, w * 0.64, 0.26, d * 0.64, pal.trim, mTrim);
+      } else if (rule === 'pergola') {
+        addBox(F, cx, roofY + 0.25, cz, w + 0.5, 0.35, d + 0.5, pal.trim, mTrim);
+        addClothCanopy(wb, F.ox + F.rx * cx + F.tx * cz, roofY + 2.4, F.oz + F.rz * cx + F.tz * cz, Math.atan2(F.tz, F.tx), w * 0.72, d * 0.72, 0.24, col('#efeae0'));
+      } else {
+        addBox(F, cx, roofY + 0.35, cz, w + 0.7, 0.7, d + 0.7, pal.roof, mRoof);
+      }
+    };
+
+    const candidates = [
+      [180, 120], [260, 165], [340, 110], [420, 155], [510, 95], [555, 220],
+      [525, 360], [545, 480], [500, 610], [430, 660], [310, 645], [190, 640],
+      [-210, -180], [-320, -120], [-420, -210], [-280, 220], [-390, 310], [-480, 180],
+      [-120, -260], [40, -290], [210, -250], [360, -210], [480, -130], [-560, -60]
+    ];
+    for (const [cx, cz] of candidates) {
+      const x = cx + (rnd() - 0.5) * 26, z = cz + (rnd() - 0.5) * 26;
+      if (landField(x, z) < 34) continue;
+      const ti = trackInfo(tr, x, z);
+      if (ti.dist < 38) continue;
+      let blocked = false;
+      for (const e of exclusions) if ((x - e.x) ** 2 + (z - e.z) ** 2 < (e.r + 16) ** 2) { blocked = true; break; }
+      if (blocked) continue;
+
+      const h = rawHeight(x, z, ti.dist);
+      if (h < -0.2 || h > 42) continue;
+      const yaw = rnd() * TAU;
+      const F = { ox: x, oz: z, rx: Math.cos(yaw), rz: Math.sin(yaw), tx: -Math.sin(yaw), tz: Math.cos(yaw) };
+      const pal = palettes[Math.floor(rnd() * palettes.length)];
+      const kind = rnd();
+      const w = 13 + rnd() * 9, d = 10 + rnd() * 7;
+      addBox(F, 0, h - 2.0, 0, w + 2.2, 5.2, d + 2.2, pal.trim, mFacade);
+      const baseY = h + 0.6;
+      if (kind < 0.34) {
+        applyVolume(F, 0, baseY, 0, w, d, 2, 3.3, pal, 'podium');
+        applyVolume(F, -w * 0.1, baseY + 6.6, 0, w * 0.68, d * 0.78, 2 + Math.floor(rnd() * 2), 3.1, pal, 'penthouse');
+      } else if (kind < 0.68) {
+        applyVolume(F, -w * 0.34, baseY, 0, w * 0.45, d, 3, 3.1, pal, 'pergola');
+        applyVolume(F, w * 0.34, baseY, 0, w * 0.45, d * 0.9, 2, 3.1, pal, 'villa');
+        addBox(F, 0, baseY + 4.4, 0, w * 0.32, 2.2, d * 0.45, pal.glass, mGlass);
+      } else {
+        applyVolume(F, 0, baseY, 0, w * 0.95, d * 0.95, 2, 3.2, pal, 'villa');
+        applyVolume(F, w * 0.15, baseY + 6.4, -d * 0.1, w * 0.56, d * 0.62, 1, 3.2, pal, 'pergola');
+      }
+      exclusions.push({ x, z, r: Math.max(w, d) * 0.85 });
+    }
+  }
+
   // Three base tree meshes (cypress / stone pine / shrub) reused by hundreds of GPU instances.
   // Base vertex colours are white for tinted parts (aMat.z = 1 selects the per-instance tint); trunks use baked bark.
   function treeBaseMeshes() {
@@ -442,6 +582,8 @@
     addTyres(inst, tr, corners);
     addPoles(wb, tr, corners);
     addBoats(wb);
+    addClothProps(wb, tr);
+    buildRivieraBuildings(wb, tr, exclusions);
     const treeCount = addTrees(inst, tr, exclusions);
     const terrain = buildTerrain(tr);
     const mtn = buildMountains();

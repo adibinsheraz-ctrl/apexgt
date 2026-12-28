@@ -1,269 +1,251 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#07090c">
-<meta name="format-detection" content="telephone=no">
-<title>APEX GT — Aurelia Coast Circuit</title>
-<link rel="stylesheet" href="styles.css">
+  <meta charset="utf-8">
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#07090c">
+  <meta name="format-detection" content="telephone=no">
+  <title>APEX GT — Aurelia Coast Circuit</title>
+  <link rel="stylesheet" href="styles.css">
 </head>
+
 <body>
-<canvas id="gl" aria-label="APEX GT race view"></canvas>
-<div id="fade"></div>
+  <canvas id="gl" aria-label="APEX GT race view"></canvas>
+  <div id="fade"></div>
 
-<!-- ============================================================ LOADING -->
-<div id="loading">
-  <div class="load-wrap">
-    <div class="load-brand"><span>APEX</span><b>GT</b></div>
-    <div class="load-track">AURELIA COAST CIRCUIT <i>·</i> RIVIERA</div>
-    <div class="load-bar"><div id="load-fill"></div></div>
-    <div id="load-msg">INITIALISING…</div>
-    <div id="load-err" class="hidden"></div>
+  <!-- ============================================================ LOADING -->
+  <div id="loading">
+    <div class="load-wrap">
+      <div class="load-brand"><span>APEX</span><b>GT</b></div>
+      <div class="load-bar">
+        <div id="load-fill"></div>
+      </div>
+      <div id="load-msg">INITIALISING…</div>
+      <div id="load-err" class="hidden"></div>
+    </div>
   </div>
-</div>
 
-<!-- ============================================================ MAIN MENU -->
-<div id="menu" class="screen hidden">
-  <div class="menu-left">
-    <header class="m-head">
-      <div class="brand"><span class="b-apex">APEX</span><span class="b-gt">GT</span></div>
-      <div class="brand-sub">GRAND TOURING SERIES <i>·</i> SEASON 2026</div>
-    </header>
+  <!-- ============================================================ MAIN MENU -->
+  <div id="menu" class="screen hidden">
+    <div class="menu-left">
+      <header class="m-head">
+        <div class="brand"><span class="b-apex">APEX</span><span class="b-gt">GT</span></div>
+      </header>
 
-    <div class="track-card">
-      <div class="tc-flag"></div>
-      <div>
-        <div class="tc-label">ROUND 01 — CURRENT CIRCUIT</div>
+      <div class="track-card">
         <div class="tc-name">AURELIA COAST</div>
-        <div class="tc-meta"><span id="tc-len">2.34 KM</span><span id="tc-turns">11 TURNS</span><span>CLOCKWISE</span><span class="tc-live"><i></i>LIVE 3D</span></div>
+        <div class="tc-meta"><span id="tc-len">2.34 KM</span><span id="tc-turns">11 TURNS</span><span
+            class="tc-live"><i></i>LIVE 3D</span></div>
       </div>
-    </div>
 
-    <div class="panel">
-      <div class="row">
-        <label>RACE MODE</label>
-        <div class="seg" id="opt-mode"></div>
-      </div>
-      <div class="row split">
-        <div class="cell">
-          <label>LAPS</label>
-          <div class="seg small" id="opt-laps"></div>
+      <div class="panel">
+        <div class="row">
+          <label>MODE</label>
+          <div class="seg" id="opt-mode"></div>
         </div>
-        <div class="cell">
-          <label>RIVALS</label>
-          <div class="seg small" id="opt-difficulty"></div>
+        <div class="row split">
+          <div class="cell">
+            <label>LAPS</label>
+            <div class="seg small" id="opt-laps"></div>
+          </div>
+          <div class="cell">
+            <label>RIVALS</label>
+            <div class="seg small" id="opt-difficulty"></div>
+          </div>
         </div>
-      </div>
-      <div class="row">
-        <label>TIME OF DAY</label>
-        <div class="seg" id="opt-theme"></div>
-      </div>
-      <div class="row">
-        <label>GEARBOX</label>
-        <div class="seg" id="opt-gearbox"></div>
-      </div>
-      <div class="row">
-        <label>GRAPHICS</label>
-        <div class="seg" id="opt-quality"></div>
-      </div>
-      <div class="seg small" id="opt-carModel"></div>
-      <div class="qnote" id="qnote"></div>
-      <div class="row">
-        <label>LIVERY</label>
-        <div class="swatches" id="opt-livery"></div>
-      </div>
-    </div>
-
-    <button id="btn-start" class="btn-start">
-      <span class="bs-main">START RACE</span>
-      <span class="bs-sub" id="start-sub">GRAND PRIX · 3 LAPS · 6 CARS</span>
-      <span class="bs-key">ENTER</span>
-    </button>
-
-    <div class="menu-foot">
-      <span><i class="dot"></i>OFFLINE READY</span>
-      <span>WEBGL2 · HDR PIPELINE</span>
-      <span id="foot-fps">— FPS</span>
-    </div>
-  </div>
-
-  <div class="menu-right">
-    <div class="mr-top">
-      <div class="pill">RIVIERA COAST <i>·</i> 18:42 GOLDEN HOUR</div>
-    </div>
-    <div class="mr-bottom">
-      <div class="spec-card">
-        <div class="spec-head"><span>APEX GT-R</span><em>#07</em></div>
-        <div class="spec-grid">
-          <div><b>4.2L</b><span>TWIN-TURBO V8</span></div>
-          <div><b>690</b><span>BHP</span></div>
-          <div><b>1380</b><span>KG</span></div>
-          <div><b>330+</b><span>KM/H</span></div>
+        <div class="row">
+          <label>LIGHTING</label>
+          <div class="seg" id="opt-theme"></div>
         </div>
-        <div class="spec-keys">
-          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>DRIVE</span></div>
-          <div><kbd class="wide">SPACE</kbd><span>HANDBRAKE</span></div>
-          <div><kbd class="wide">SHIFT</kbd><span>BOOST</span></div>
-          <div><kbd>C</kbd><span>CAMERA</span> <kbd>R</kbd><span>RESET</span></div>
-          <div><kbd>P</kbd><span>PAUSE</span> <kbd>M</kbd><span>MUTE</span></div>
+        <div class="row">
+          <label>GEARBOX</label>
+          <div class="seg" id="opt-gearbox"></div>
+        </div>
+        <div class="row">
+          <label>GRAPHICS</label>
+          <div class="seg" id="opt-quality"></div>
+        </div>
+        <div class="row">
+          <label>CAR</label>
+          <div class="seg small" id="opt-carModel"></div>
+        </div>
+        <div class="row">
+          <label>LIVERY</label>
+          <div class="swatches" id="opt-livery"></div>
         </div>
       </div>
-    </div>
-  </div>
-</div>
 
-<!-- ============================================================ HUD -->
-<div id="hud" class="hidden">
-  <div class="hud-tl">
-    <div class="hud-pos"><span class="p-prefix">P</span><span id="hud-pos">6</span><span class="p-of" id="hud-pos-total">/6</span></div>
-    <div class="hud-mode" id="hud-mode">GRAND PRIX · PRO</div>
-    <div class="hud-lap"><span class="hl-label">LAP</span><b id="hud-lap">1</b><span class="hl-sep">/</span><span id="hud-laps">3</span></div>
-  </div>
-
-  <div class="hud-top">
-    <div class="hud-timer" id="hud-timer">0:00.000</div>
-    <div class="hud-lapinfo">
-      <div><span>CURRENT</span><b id="hud-cur">—</b></div>
-      <div><span>BEST</span><b id="hud-best">—</b></div>
-      <div><span>LAST</span><b id="hud-last">—</b></div>
+      <button id="btn-start" class="btn-start">
+        <span class="bs-main">START RACE</span>
+        <span class="bs-sub" id="start-sub">GRAND PRIX · 3 LAPS · 6 CARS</span>
+        <span class="bs-key">ENTER</span>
+      </button>
     </div>
   </div>
 
-  <div class="hud-tr">
-    <div class="board-title"><span>LIVE STANDINGS</span><i id="hud-board-gap">GAP TO LEADER</i></div>
-    <ol id="hud-board"></ol>
-  </div>
-
-  <div class="hud-bl">
-    <div class="minimap-wrap"><canvas id="minimap" width="420" height="420"></canvas></div>
-    <div class="hud-trackname">AURELIA COAST CIRCUIT <span>· 2.34 KM</span></div>
-  </div>
-
-  <div class="hud-br">
-    <div class="tach-wrap"><canvas id="tach" width="560" height="560"></canvas></div>
-  </div>
-
-  <div class="hud-lights" id="start-lights">
-    <div class="pod"><i></i><i></i></div>
-    <div class="pod"><i></i><i></i></div>
-    <div class="pod"><i></i><i></i></div>
-    <div class="pod"><i></i><i></i></div>
-    <div class="pod"><i></i><i></i></div>
-  </div>
-  <div class="hud-go" id="hud-go">GO!</div>
-  <div class="hud-warn hidden" id="hud-warn">WRONG WAY <small>PRESS R TO RESET</small></div>
-  <div class="toasts" id="toasts"></div>
-  <div class="hud-banner" id="hud-banner"></div>
-
-  <button id="hud-pause" class="hud-icon-btn" title="Pause (P)"><span></span><span></span></button>
-  <button id="hud-mute" class="hud-icon-btn" title="Mute (M)">♪</button>
-  <button id="hud-reset" class="hud-icon-btn mobile-only" title="Reset (R)">↺</button>
-  <button id="hud-fs" class="hud-icon-btn mobile-only" title="Fullscreen">⛶</button>
-  <div class="hud-cam" id="hud-cam">CAM · CHASE</div>
-</div>
-
-<!-- ============================================================ TOUCH -->
-<div id="touch" class="hidden">
-  <div class="touch-left">
-    <button data-touch="left" class="tbtn tsteer">◀</button>
-    <button data-touch="right" class="tbtn tsteer">▶</button>
-  </div>
-  <div class="touch-right">
-    <div class="tcol">
-      <button data-touch="boost" class="tbtn tsmall">BOOST</button>
-      <button data-touch="handbrake" class="tbtn tsmall">HAND</button>
+  <!-- ============================================================ HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-tl">
+      <div class="hud-pos"><span class="p-prefix">P</span><span id="hud-pos">6</span><span class="p-of"
+          id="hud-pos-total">/6</span></div>
+      <div class="hud-mode" id="hud-mode">GRAND PRIX · PRO</div>
+      <div class="hud-lap"><span class="hl-label">LAP</span><b id="hud-lap">1</b><span class="hl-sep">/</span><span
+          id="hud-laps">3</span></div>
     </div>
-    <div class="tcol">
-      <button data-touch="brake" class="tbtn tbrake">BRAKE</button>
-      <button data-touch="throttle" class="tbtn tgas">GAS</button>
-    </div>
-  </div>
-</div>
 
-<!-- ============================================================ PAUSE -->
-<div id="overlay-pause" class="overlay hidden">
-  <div class="panel-modal pause-panel">
-    <div class="pm-kicker">SESSION PAUSED</div>
-    <div class="pm-title">PAUSED</div>
-    <div class="pm-sub" id="pause-sub">GRAND PRIX · 3 LAPS · AURELIA COAST</div>
-    <div class="pause-btns">
-      <button id="btn-resume" class="btn primary">RESUME <kbd>ESC</kbd></button>
-      <button id="btn-restart" class="btn">RESTART RACE</button>
-      <button id="btn-endsession" class="btn hidden">END SESSION &amp; SEE RESULTS</button>
-      <button id="btn-pause-audio" class="btn">SOUND: ON</button>
-      <button id="btn-quit" class="btn ghost">QUIT TO MENU</button>
-    </div>
-    <div class="pause-controls">
-      <div><kbd>W</kbd>/<kbd>↑</kbd> THROTTLE</div><div><kbd>S</kbd>/<kbd>↓</kbd> BRAKE / REVERSE</div>
-      <div><kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> STEER</div><div><kbd>SPACE</kbd> HANDBRAKE</div>
-      <div><kbd>SHIFT</kbd> BOOST</div><div><kbd>Q</kbd>/<kbd>E</kbd> SHIFT DOWN / UP</div>
-      <div><kbd>C</kbd> CAMERA</div><div><kbd>R</kbd> RESET TO TRACK</div>
-    </div>
-  </div>
-</div>
-
-<!-- ============================================================ RESULTS -->
-<div id="overlay-results" class="overlay hidden">
-  <div class="panel-modal results-panel">
-    <div class="res-head">
-      <div>
-        <div class="pm-kicker" id="res-kicker">CHEQUERED FLAG</div>
-        <div class="pm-title" id="res-title">RACE COMPLETE</div>
-        <div class="pm-sub" id="res-sub">AURELIA COAST CIRCUIT · GRAND PRIX · 3 LAPS</div>
-      </div>
-      <div class="res-hero" id="res-hero">
-        <div class="rh-pos" id="res-pos">P1</div>
-        <div class="rh-label" id="res-pos-label">FINISHING POSITION</div>
+    <div class="hud-top">
+      <div class="hud-timer" id="hud-timer">0:00.000</div>
+      <div class="hud-lapinfo">
+        <div><span>CURRENT</span><b id="hud-cur">—</b></div>
+        <div><span>BEST</span><b id="hud-best">—</b></div>
+        <div><span>LAST</span><b id="hud-last">—</b></div>
       </div>
     </div>
-    <div class="res-table-wrap">
-      <table class="res-table">
-        <thead><tr><th>POS</th><th>DRIVER</th><th>TEAM</th><th>BEST LAP</th><th id="res-col-time">TIME / GAP</th></tr></thead>
-        <tbody id="results-body"></tbody>
-      </table>
+
+    <div class="hud-tr">
+      <div class="board-title"><span>STANDINGS</span></div>
+      <ol id="hud-board"></ol>
     </div>
-    <div class="res-foot">
-      <div class="res-stats" id="res-stats"></div>
-      <div class="res-btns">
-        <button id="btn-again" class="btn primary">RACE AGAIN <kbd>ENTER</kbd></button>
-        <button id="btn-res-menu" class="btn ghost">MAIN MENU <kbd>ESC</kbd></button>
+
+    <div class="hud-bl">
+      <div class="minimap-wrap"><canvas id="minimap" width="420" height="420"></canvas></div>
+    </div>
+
+    <div class="hud-br">
+      <div class="tach-wrap"><canvas id="tach" width="560" height="560"></canvas></div>
+    </div>
+
+    <div class="hud-lights" id="start-lights">
+      <div class="pod"><i></i><i></i></div>
+      <div class="pod"><i></i><i></i></div>
+      <div class="pod"><i></i><i></i></div>
+      <div class="pod"><i></i><i></i></div>
+      <div class="pod"><i></i><i></i></div>
+    </div>
+    <div class="hud-go" id="hud-go">GO!</div>
+    <div class="hud-warn hidden" id="hud-warn">WRONG WAY <small>PRESS R TO RESET</small></div>
+    <div class="toasts" id="toasts"></div>
+    <div class="hud-banner" id="hud-banner"></div>
+
+    <button id="hud-pause" class="hud-icon-btn" title="Pause (P)"><span></span><span></span></button>
+    <button id="hud-mute" class="hud-icon-btn" title="Mute (M)">♪</button>
+    <button id="hud-reset" class="hud-icon-btn mobile-only" title="Reset (R)">↺</button>
+    <button id="hud-fs" class="hud-icon-btn mobile-only" title="Fullscreen">⛶</button>
+    <div class="hud-cam" id="hud-cam">CAM · CHASE</div>
+  </div>
+
+  <!-- ============================================================ TOUCH -->
+  <div id="touch" class="hidden">
+    <div class="touch-left">
+      <button data-touch="left" class="tbtn tsteer">◀</button>
+      <button data-touch="right" class="tbtn tsteer">▶</button>
+    </div>
+    <div class="touch-right">
+      <div class="tcol">
+        <button data-touch="boost" class="tbtn tsmall">BOOST</button>
+        <button data-touch="handbrake" class="tbtn tsmall">HAND</button>
+      </div>
+      <div class="tcol">
+        <button data-touch="brake" class="tbtn tbrake">BRAKE</button>
+        <button data-touch="throttle" class="tbtn tgas">GAS</button>
       </div>
     </div>
   </div>
-</div>
 
-<!-- ============================================================ MOBILE ROTATE / FULLSCREEN -->
-<div id="rotate-overlay" class="overlay">
-  <div class="panel-modal rotate-panel">
-    <div class="rotate-icon">📱↻</div>
-    <div class="pm-kicker">MOBILE RACING MODE</div>
-    <div class="pm-title">LANDSCAPE RECOMMENDED</div>
-    <div class="pm-sub">Rotate your phone sideways or tap below to launch fullscreen landscape mode.</div>
-    <div class="pause-btns">
-      <button id="btn-landscape" class="btn primary">FULLSCREEN LANDSCAPE</button>
-      <button id="btn-portrait-ok" class="btn ghost">CONTINUE IN PORTRAIT</button>
+  <!-- ============================================================ PAUSE -->
+  <div id="overlay-pause" class="overlay hidden">
+    <div class="panel-modal pause-panel">
+      <div class="pm-title">PAUSED</div>
+      <div class="pm-sub" id="pause-sub">GRAND PRIX · 3 LAPS · AURELIA COAST</div>
+      <div class="pause-btns">
+        <button id="btn-resume" class="btn primary">RESUME <kbd>ESC</kbd></button>
+        <button id="btn-restart" class="btn">RESTART RACE</button>
+        <button id="btn-endsession" class="btn hidden">END SESSION &amp; SEE RESULTS</button>
+        <button id="btn-pause-audio" class="btn">SOUND: ON</button>
+        <button id="btn-quit" class="btn ghost">QUIT TO MENU</button>
+      </div>
+      <div class="pause-controls">
+        <div><kbd>W</kbd>/<kbd>↑</kbd> THROTTLE</div>
+        <div><kbd>S</kbd>/<kbd>↓</kbd> BRAKE / REVERSE</div>
+        <div><kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> STEER</div>
+        <div><kbd>SPACE</kbd> HANDBRAKE</div>
+        <div><kbd>SHIFT</kbd> BOOST</div>
+        <div><kbd>Q</kbd>/<kbd>E</kbd> SHIFT DOWN / UP</div>
+        <div><kbd>C</kbd> CAMERA</div>
+        <div><kbd>R</kbd> RESET TO TRACK</div>
+      </div>
     </div>
   </div>
-</div>
 
-<script src="js/math.js"></script>
-<script src="js/track.js"></script>
-<script src="js/physics.js"></script>
-<script src="js/glutil.js"></script>
-<script src="js/shaders.js"></script>
-<script src="js/r_props.js"></script>
-<script src="js/r_pbr.js"></script>
-<script src="js/r_atlas.js"></script>
-<script src="js/r_car.js"></script>
-<script src="js/r_world.js"></script>
-<script src="js/renderer.js?v=3.0"></script>
-<script src="js/audio.js"></script>
-<script src="js/hud.js"></script>
-<script src="js/ui.js"></script>
-<script src="js/game.js"></script>
+  <!-- ============================================================ RESULTS -->
+  <div id="overlay-results" class="overlay hidden">
+    <div class="panel-modal results-panel">
+      <div class="res-head">
+        <div>
+          <div class="pm-title" id="res-title">RACE COMPLETE</div>
+          <div class="pm-sub" id="res-sub">AURELIA COAST CIRCUIT · GRAND PRIX · 3 LAPS</div>
+        </div>
+        <div class="res-hero" id="res-hero">
+          <div class="rh-pos" id="res-pos">P1</div>
+          <div class="rh-label" id="res-pos-label">FINISHING POSITION</div>
+        </div>
+      </div>
+      <div class="res-table-wrap">
+        <table class="res-table">
+          <thead>
+            <tr>
+              <th>POS</th>
+              <th>DRIVER</th>
+              <th>TEAM</th>
+              <th>BEST LAP</th>
+              <th id="res-col-time">TIME / GAP</th>
+            </tr>
+          </thead>
+          <tbody id="results-body"></tbody>
+        </table>
+      </div>
+      <div class="res-foot">
+        <div class="res-stats" id="res-stats"></div>
+        <div class="res-btns">
+          <button id="btn-again" class="btn primary">RACE AGAIN <kbd>ENTER</kbd></button>
+          <button id="btn-res-menu" class="btn ghost">MAIN MENU <kbd>ESC</kbd></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ MOBILE ROTATE / FULLSCREEN -->
+  <div id="rotate-overlay" class="overlay">
+    <div class="panel-modal rotate-panel">
+      <div class="pm-title">LANDSCAPE REQUIRED</div>
+      <div class="pm-sub">Rotate your device or tap below for fullscreen landscape.</div>
+      <div class="pause-btns">
+        <button id="btn-landscape" class="btn primary">FULLSCREEN LANDSCAPE</button>
+        <button id="btn-portrait-ok" class="btn ghost">CONTINUE IN PORTRAIT</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/math.js"></script>
+  <script src="js/track.js"></script>
+  <script src="js/physics.js"></script>
+  <script src="js/glutil.js"></script>
+  <script src="js/shaders.js"></script>
+  <script src="js/r_props.js"></script>
+  <script src="js/r_pbr.js"></script>
+  <script src="js/r_atlas.js"></script>
+  <script src="js/r_car.js"></script>
+  <script src="js/r_world.js"></script>
+  <script src="js/renderer.js?v=3.0"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/hud.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/game.js"></script>
 </body>
+
 </html>

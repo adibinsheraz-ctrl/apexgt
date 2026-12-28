@@ -5,8 +5,8 @@
   const { createProgram, compileShader } = global.GL;
 
   // material id -> texture-array layers: albedo+height = id*2, normal+roughness = id*2+1
-  const MAT = { ASPHALT: 0, CONCRETE: 1, GRAVEL: 2, CARBON: 3, RUBBER: 4, METAL: 5, PAINT: 6, GLASS: 7, TERRAIN: 8, PAINTED: 9 };
-  const LAYERS = 20;
+  const MAT = { ASPHALT: 0, CONCRETE: 1, GRAVEL: 2, CARBON: 3, RUBBER: 4, METAL: 5, PAINT: 6, GLASS: 7, TERRAIN: 8, PAINTED: 9, FABRIC: 10, FACADE: 11 };
+  const LAYERS = 24;
   const SIZE = 512;
 
   const bakeVS = `#version 300 es
@@ -252,6 +252,47 @@ float rPainted(vec2 uv){
   return 0.38 + 0.22 * pfbm(p + 2.0, 3.0, 3) + 0.30 * chip;
 }
 
+// ---------------------------------------------------------------- woven fabric (cloth canopies & flags)
+float hFabric(vec2 uv){
+  float wx = sin(uv.x * 188.4955) * 0.5 + 0.5;
+  float wy = sin(uv.y * 188.4955) * 0.5 + 0.5;
+  float weave = mix(wx, wy, 0.5 + 0.5 * sin((floor(uv.x * 30.0) + floor(uv.y * 30.0)) * 3.14159));
+  float slub = pfbm(uv * 8.0, 8.0, 3);
+  return weave * 0.55 + slub * 0.45;
+}
+vec4 colFabric(vec2 uv){
+  float h = hFabric(uv);
+  float slub = pfbm(uv * 8.0, 8.0, 3);
+  vec3 c = vec3(0.86, 0.85, 0.83) * (0.82 + 0.26 * h) * (0.90 + 0.14 * slub);
+  return vec4(clamp(c, 0.0, 1.0), clamp(h, 0.0, 1.0));
+}
+float rFabric(vec2 uv){ return 0.82 + 0.14 * (1.0 - hFabric(uv)); }
+
+// ---------------------------------------------------------------- architectural facade cladding (stone/travertine blocks)
+float hFacade(vec2 uv){
+  vec2 g = uv * vec2(4.0, 8.0);
+  vec2 cell = floor(g);
+  float stagger = mod(cell.y, 2.0) * 0.5;
+  vec2 f = fract(vec2(g.x + stagger, g.y));
+  float seam = smoothstep(0.035, 0.0, min(f.x, 1.0 - f.x)) + smoothstep(0.055, 0.0, min(f.y, 1.0 - f.y));
+  float stone = pfbm(uv * 6.0 + cell * 0.17, 6.0, 3);
+  float pores = pn(uv * 42.0, 42.0);
+  return clamp(0.62 + 0.26 * stone + 0.12 * pores - clamp(seam, 0.0, 1.0) * 0.55, 0.0, 1.0);
+}
+vec4 colFacade(vec2 uv){
+  vec2 g = uv * vec2(4.0, 8.0);
+  vec2 cell = floor(g);
+  float stagger = mod(cell.y, 2.0) * 0.5;
+  vec2 f = fract(vec2(g.x + stagger, g.y));
+  float seam = clamp(smoothstep(0.035, 0.0, min(f.x, 1.0 - f.x)) + smoothstep(0.055, 0.0, min(f.y, 1.0 - f.y)), 0.0, 1.0);
+  float blockTint = 0.91 + 0.14 * h21(vec2(cell.x + stagger * 2.0, cell.y));
+  float stone = pfbm(uv * 6.0, 6.0, 3);
+  vec3 c = vec3(0.84, 0.80, 0.74) * blockTint * (0.86 + 0.24 * stone);
+  c = mix(c, vec3(0.52, 0.49, 0.45), seam * 0.75);
+  return vec4(clamp(c, 0.0, 1.0), hFacade(uv));
+}
+float rFacade(vec2 uv){ return clamp(0.68 + 0.24 * (1.0 - hFacade(uv)), 0.25, 0.98); }
+
 vec4 albedoOf(int id, vec2 uv){
   if (id == 0) return colAsphalt(uv);
   if (id == 1) return colConcrete(uv);
@@ -262,7 +303,9 @@ vec4 albedoOf(int id, vec2 uv){
   if (id == 6) return colPaint(uv);
   if (id == 7) return colGlass(uv);
   if (id == 8) return colTerrain(uv);
-  return colPainted(uv);
+  if (id == 9) return colPainted(uv);
+  if (id == 10) return colFabric(uv);
+  return colFacade(uv);
 }
 float heightOf(int id, vec2 uv){
   if (id == 0) return hAsphalt(uv);
@@ -274,7 +317,9 @@ float heightOf(int id, vec2 uv){
   if (id == 6) return hPaint(uv);
   if (id == 7) return hGlass(uv);
   if (id == 8) return hTerrain(uv);
-  return hPainted(uv);
+  if (id == 9) return hPainted(uv);
+  if (id == 10) return hFabric(uv);
+  return hFacade(uv);
 }
 float roughOf(int id, vec2 uv){
   if (id == 0) return rAsphalt(uv);
@@ -286,7 +331,9 @@ float roughOf(int id, vec2 uv){
   if (id == 6) return rPaint(uv);
   if (id == 7) return rGlass(uv);
   if (id == 8) return rTerrain(uv);
-  return rPainted(uv);
+  if (id == 9) return rPainted(uv);
+  if (id == 10) return rFabric(uv);
+  return rFacade(uv);
 }
 
 void main(){
@@ -305,7 +352,7 @@ void main(){
     if (id == 0) s = 0.085; else if (id == 1) s = 0.060; else if (id == 2) s = 0.105;
     else if (id == 3) s = 0.070; else if (id == 4) s = 0.075; else if (id == 5) s = 0.050;
     else if (id == 6) s = 0.065; else if (id == 7) s = 0.055; else if (id == 8) s = 0.095;
-    else s = 0.065;
+    else if (id == 9) s = 0.065; else if (id == 10) s = 0.055; else s = 0.085;
     vec3 n = normalize(vec3(-hx * s, -hy * s, 1.0));
     float r = clamp(roughOf(id, uv), 0.02, 1.0);
     o = vec4(n * 0.5 + 0.5, r);
@@ -324,10 +371,10 @@ void main(){
         const o = (l * size * size + i) * 4;
         if (nr) {
           data[o] = 128; data[o + 1] = 128; data[o + 2] = 255;
-          const rr = [0.7, 0.8, 0.9, 0.3, 0.86, 0.28, 0.18, 0.06, 0.9, 0.5];
+          const rr = [0.7, 0.8, 0.9, 0.3, 0.86, 0.28, 0.18, 0.06, 0.9, 0.5, 0.88, 0.72];
           data[o + 3] = Math.round((rr[id] || 0.6) * 255);
         } else {
-          const cc = [58, 190, 110, 28, 20, 230, 180, 200, 170, 220][id] || 128;
+          const cc = [58, 190, 110, 28, 20, 230, 180, 200, 170, 220, 215, 208][id] || 128;
           data[o] = cc; data[o + 1] = cc; data[o + 2] = cc; data[o + 3] = 128;
         }
       }

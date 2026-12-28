@@ -682,6 +682,7 @@
       u.uCamPos = this.camPos; u.uSunDir = th.sunDir; u.uSunLight = th.sunLight; u.uSkyZenith = th.skyZenith;
       u.uSkyHorizon = th.skyHorizon; u.uSkyGround = th.skyGround; u.uSunGlow = th.sunGlow; u.uFogColor = this.fogColor;
       u.uFogDensity = th.fogDensity; u.uAmbientSky = th.ambientSky; u.uAmbientGround = th.ambientGround;
+      u.uTime = this.time;
       return u;
     }
     _shadowU() {
@@ -982,6 +983,7 @@
       gl.uniform1i(p.u.uPbr, TU_PBR);
       gl.uniform1f(p.u.uCarNight, th.nightLights);
       gl.uniform1f(p.u.uShadowStrength, 1.0);
+      gl.uniform1f(p.u.uWetness, th.wetness !== undefined ? th.wetness : 0.5);
       const cp = this._uCarPaint;
       for (let ci = 0; ci < cars.length; ci++) {
         const car = cars[ci];
@@ -1072,7 +1074,7 @@
       if (!n) return;
       const pr = this.p.beam;
       gl.useProgram(pr.prog);
-      this._setU(pr, { uViewProj: this.viewProj });
+      this._setU(pr, { uViewProj: this.viewProj, uCamPos: this.camPos });
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
       gl.bindVertexArray(this.beamMesh.vao);

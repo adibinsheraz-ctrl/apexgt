@@ -152,7 +152,8 @@
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'swatch'; b.dataset.value = String(i);
         b.title = CFG.liveryNames[i] || ('LIVERY ' + (i + 1));
-        b.style.background = 'linear-gradient(135deg,' + LIV[i].a + ' 0 50%,' + LIV[i].b + ' 50% 72%,' + LIV[i].c + ' 72% 100%)';
+        b.style.background = LIV[i].a;
+        b.style.boxShadow = 'inset 0 -5px 0 ' + LIV[i].b + ', inset 0 2px 0 ' + LIV[i].c;
         b.addEventListener('click', () => { game.audio.ui(); game.setSetting('livery', i); });
         sw.appendChild(b);
       }
@@ -268,10 +269,10 @@
       if (sw) sw.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.value === String(s.livery)));
       $('opt-laps').classList.toggle('locked', s.mode !== 'gp');
       $('opt-difficulty').classList.toggle('locked', s.mode === 'ta');
-      this.els.qnote.innerHTML = CFG.qualityNotes[s.quality] || '';
-      this.els.livName.textContent = CFG.liveryNames[s.livery] || '';
+      if (this.els.qnote) this.els.qnote.innerHTML = CFG.qualityNotes[s.quality] || '';
+      if (this.els.livName) this.els.livName.textContent = CFG.liveryNames[s.livery] || '';
       const th = CFG.themes.find(t => t.id === s.theme) || CFG.themes[0];
-      this.els.pill.innerHTML = 'RIVIERA COAST <i>·</i> ' + th.pill;
+      if (this.els.pill) this.els.pill.innerHTML = 'RIVIERA COAST <i>·</i> ' + th.pill;
       let sub;
       const carNames = ['SUPERCAR', 'SPORTS', 'MUSCLE'];
       if (s.mode === 'gp') sub = 'GRAND PRIX · ' + s.laps + ' LAPS · 6 CARS · ' + s.difficulty.toUpperCase() + ' · ' + carNames[s.carModel] || 'Car ' + s.carModel;
@@ -327,7 +328,7 @@
       const race = game.race, res = race.results, s = game.settings;
       const mode = race.mode;
       const modeLbl = mode === 'gp' ? 'GRAND PRIX' : (mode === 'ta' ? 'TIME ATTACK' : 'PRACTICE');
-      $('res-kicker').textContent = mode === 'gp' ? 'CHEQUERED FLAG' : (mode === 'ta' ? 'TIME ATTACK' : 'PRACTICE SESSION');
+      if ($('res-kicker')) $('res-kicker').textContent = mode === 'gp' ? 'CHEQUERED FLAG' : (mode === 'ta' ? 'TIME ATTACK' : 'PRACTICE SESSION');
       $('res-title').textContent = mode === 'gp' ? 'RACE COMPLETE' : 'SESSION COMPLETE';
       const lapTxt = mode === 'gp' ? s.laps + ' LAPS' : (mode === 'ta' ? '5 LAPS' : 'FREE RUNNING');
       $('res-sub').textContent = 'AURELIA COAST CIRCUIT · ' + modeLbl + ' · ' + lapTxt + (mode === 'ta' ? '' : ' · ' + s.difficulty.toUpperCase());
@@ -367,7 +368,7 @@
         if (best && r === best.driver) tags += '<span class="r-tag">FASTEST LAP</span>';
         html += '<tr class="' + (r.isPlayer ? 'r-me' : '') + '">' +
           '<td class="r-pos ' + posCls + '">' + (i + 1) + '</td>' +
-          '<td><span class="r-chip" style="background:linear-gradient(180deg,' + liv.a + ' 0 62%,' + liv.b + ' 62% 82%,' + liv.c + ' 82%)"></span>' +
+          '<td><span class="r-chip" style="background:' + liv.a + ';border-bottom:3px solid ' + liv.b + '"></span>' +
           '<span class="r-name">' + esc(r.name) + '</span>' + tags + '</td>' +
           '<td class="r-team">' + esc(r.team) + ' · #' + r.number + '</td>' +
           '<td class="r-best">' + fmtT(r.bestLap) + '</td>' +
