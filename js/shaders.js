@@ -236,12 +236,31 @@ vec3 headlampGlow(vec3 wp, vec3 N){
 }
 `;
 
+  // Quantized static vertex layout (32 bytes/vertex): int16 position in mesh-local bounds,
+  // int8 normal, float uv, unorm8 colour, int8 material (decoded *4 in shader), unorm8 baked light.
   const VERT_ATTRS = `
-layout(location=0) in vec3 aPos;
+layout(location=0) in vec3 aQPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec2 aUV;
 layout(location=3) in vec3 aColor;
 layout(location=4) in vec4 aMat;
+layout(location=8) in vec4 aBake;
+`;
+
+  // Quantized position decode shared by every static mesh shader
+  const QATTR = `
+uniform vec3 uQScale;
+uniform vec3 uQOffset;
+vec3 qDecode(vec3 q){ return q * uQScale + uQOffset; }
+`;
+
+  // Per-instance car transform (4x4 model matrix columns) + metal tint / brake factor
+  const CAR_INST_ATTRS = `
+layout(location=9) in vec4 iM0;
+layout(location=10) in vec4 iM1;
+layout(location=11) in vec4 iM2;
+layout(location=12) in vec4 iM3;
+layout(location=13) in vec4 iTint;
 `;
 
   // procedural PBR texture array (baked at boot by r_pbr.js): albedo+height / normal+roughness layers
@@ -361,15 +380,16 @@ void main(){
   // ---------------------------------------------------------------------------
   // World props / road / runoff
   // ---------------------------------------------------------------------------
-  const worldVS = H + VERT_ATTRS + `
+  const worldVS = H + VERT_ATTRS + QATTR + `
 uniform mat4 uViewProj;
 uniform float uTime;
-out vec3 vWorld; out vec3 vNormal; out vec2 vUV; out vec3 vColor; out vec4 vMat;
+out vec3 vWorld; out vec3 vNormal; out vec2 vUV; out vec3 vColor; out vec4 vMat; out vec4 vBake;
 void main(){
-  vec3 pos = aPos;
+  vec3 pos = qDecode(aQPos);
   vec3 nrm = aNormal;
-  // Cloth wind ripple animation for flags & canopies (aMat.z in -1.5..-0.7)
-  if (aMat.z < -0.7 && aMat.z > -1.5) {
+  vec4 mat = aMat * 4.0;
+  // Cloth wind ripple animation for flags & canopies (mat.z in -1.5..-0.7)
+  if (mat.z < -0.7 && mat.z > -1.5) {
     float freePin = abs(nrm.y) > 0.5 ? sin(aUV.x * 3.14159265) * sin(aUV.y * 3.14159265) : smoothstep(0.0, 0.35, aUV.x);
     float ph = pos.x * 0.45 + pos.z * 0.38;
     float w1 = sin(uTime * 4.4 + aUV.x * 7.2 + aUV.y * 3.5 + ph);
@@ -378,7 +398,7 @@ void main(){
     pos += nrm * disp;
     pos.y += (w2 * 0.04) * freePin;
   }
-  vWorld = pos; vNormal = nrm; vUV = aUV; vColor = aColor; vMat = aMat;
+  vWorld = pos; vNormal = nrm; vUV = aUV; vColor = aColor; vMat = mat; vBake = aBake;
   gl_Position = uViewProj * vec4(pos, 1.0);
 }`;
 
@@ -397,7 +417,7 @@ uniform float uReflOn;
 uniform float uWetness;
 uniform float uReflStrength;
 
-in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in vec3 vColor; in vec4 vMat;
+in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in vec3 vColor; in vec4 vMat; in vec4 vBake;
 out vec4 fragColor;
 
 vec3 shadeGeneric(vec3 base, vec3 N, vec3 V, float rough, float metal, float ao){
@@ -579,8 +599,11 @@ void main(){
       rough = mix(rough, clamp(pn.a, 0.18, 0.95), 0.45);
       microAO = 0.74 + 0.30 * pa.a;
     }
+    // baked static lighting: r = hemisphere occlusion, g = sky visibility (1,1 = unbaked fallback)
     float groundAO = mix(0.68, 1.0, smoothstep(0.0, 0.65, vWorld.y));
-    float ao = (0.78 + 0.22 * clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * microAO * groundAO;
+    float bakedOcc = mix(0.52, 1.0, clamp(vBake.r, 0.0, 1.0));
+    float bakedSky = mix(0.62, 1.0, clamp(vBake.g, 0.0, 1.0));
+    float ao = (0.78 + 0.22 * clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * microAO * groundAO * bakedOcc * bakedSky;
     vec3 col = shadeGeneric(base, Np, V, rough, metal, ao);
     // HDR emissive elements: LED billboards, neon strips, garage lights, start pods
     float emis = vMat.z;
@@ -705,16 +728,17 @@ void main(){
   // ---------------------------------------------------------------------------
   // Terrain
   // ---------------------------------------------------------------------------
-  const terrainVS = H + VERT_ATTRS + `
+  const terrainVS = H + VERT_ATTRS + QATTR + `
 uniform mat4 uViewProj;
-out vec3 vWorld; out vec3 vNormal; out vec3 vColor;
+out vec3 vWorld; out vec3 vNormal; out vec3 vColor; out vec4 vBake;
 void main(){
-  vWorld = aPos; vNormal = aNormal; vColor = aColor;
-  gl_Position = uViewProj * vec4(aPos, 1.0);
+  vec3 pos = qDecode(aQPos);
+  vWorld = pos; vNormal = aNormal; vColor = aColor; vBake = aBake;
+  gl_Position = uViewProj * vec4(pos, 1.0);
 }`;
 
   const terrainFS = H + NOISE + ATMOS + SHADOW + HEADLAMPS + PBR + `
-in vec3 vWorld; in vec3 vNormal; in vec3 vColor;
+in vec3 vWorld; in vec3 vNormal; in vec3 vColor; in vec4 vBake;
 out vec4 fragColor;
 
 void main(){
@@ -737,8 +761,9 @@ void main(){
   base *= 0.80 + 0.26 * n1 + 0.10 * ridge;
 
   float rough = clamp(t1.a, 0.5, 1.0);
-  // terrain ambient occlusion: grass clump cavity + slope/valley sky-view factor
-  float terAO = (0.72 + 0.28 * t0.a) * (0.74 + 0.26 * clamp(N.y, 0.0, 1.0));
+  // terrain ambient occlusion: grass clump cavity + slope/valley sky-view factor + baked horizon occlusion
+  float terBake = mix(0.55, 1.0, clamp(vBake.r, 0.0, 1.0)) * mix(0.68, 1.0, clamp(vBake.g, 0.0, 1.0));
+  float terAO = (0.72 + 0.28 * t0.a) * (0.74 + 0.26 * clamp(N.y, 0.0, 1.0)) * terBake;
   float sh = shadowSample(vWorld, Np, L);
   float ndl = max(dot(Np, L), 0.0);
   vec3 col = base * (uSunLight * ndl * sh * terAO * 0.30 + ambientLight(Np) * terAO * (0.62 + 0.20 * (1.0 - rough)));
@@ -760,16 +785,17 @@ void main(){
   // ---------------------------------------------------------------------------
   // Distant mountains
   // ---------------------------------------------------------------------------
-  const mountainVS = H + VERT_ATTRS + `
+  const mountainVS = H + VERT_ATTRS + QATTR + `
 uniform mat4 uViewProj;
-out vec3 vWorld; out vec3 vNormal; out vec3 vColor;
+out vec3 vWorld; out vec3 vNormal; out vec3 vColor; out vec4 vBake;
 void main(){
-  vWorld = aPos; vNormal = aNormal; vColor = aColor;
-  gl_Position = uViewProj * vec4(aPos, 1.0);
+  vec3 pos = qDecode(aQPos);
+  vWorld = pos; vNormal = aNormal; vColor = aColor; vBake = aBake;
+  gl_Position = uViewProj * vec4(pos, 1.0);
 }`;
 
   const mountainFS = H + NOISE + ATMOS + `
-in vec3 vWorld; in vec3 vNormal; in vec3 vColor;
+in vec3 vWorld; in vec3 vNormal; in vec3 vColor; in vec4 vBake;
 out vec4 fragColor;
 void main(){
   vec3 N = normalize(vNormal);
@@ -781,7 +807,7 @@ void main(){
   N = normalize(N + vec3((r0 - rx) / e, 0.0, (r0 - rz) / e) * 18.0);
   vec3 L = uSunDir;
   float ndl = max(dot(N, L), 0.0);
-  float mAO = 0.68 + 0.32 * clamp(N.y * 0.6 + 0.4, 0.0, 1.0) * (0.65 + 0.35 * r0);
+  float mAO = (0.68 + 0.32 * clamp(N.y * 0.6 + 0.4, 0.0, 1.0) * (0.65 + 0.35 * r0)) * mix(0.60, 1.0, vBake.r) * mix(0.72, 1.0, vBake.g);
   vec3 base = vColor * (0.82 + 0.26 * fbm3(vWorld.xz * 0.012) + 0.12 * r0);
   vec3 col = base * (uSunLight * ndl * 0.30 + ambientLight(N) * 0.62 * mAO);
   col = fogApply(col, vWorld);
@@ -794,12 +820,13 @@ void main(){
   // ---------------------------------------------------------------------------
   // Ocean
   // ---------------------------------------------------------------------------
-  const oceanVS = H + VERT_ATTRS + `
+  const oceanVS = H + VERT_ATTRS + QATTR + `
 uniform mat4 uViewProj;
 out vec3 vWorld;
 void main(){
-  vWorld = aPos;
-  gl_Position = uViewProj * vec4(aPos, 1.0);
+  vec3 pos = qDecode(aQPos);
+  vWorld = pos;
+  gl_Position = uViewProj * vec4(pos, 1.0);
 }`;
 
   const oceanFS = H + NOISE + ATMOS + `
@@ -880,14 +907,15 @@ void main(){
   // ---------------------------------------------------------------------------
   // Cars
   // ---------------------------------------------------------------------------
-  const carVS = H + VERT_ATTRS + `
+  const carVS = H + VERT_ATTRS + QATTR + `
 uniform mat4 uViewProj;
 uniform mat4 uModel;
 out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec2 vUV;
 void main(){
-  vec4 w = uModel * vec4(aPos, 1.0);
+  vec3 pos = qDecode(aQPos);
+  vec4 w = uModel * vec4(pos, 1.0);
   vWorld = w.xyz;
-  vLocal = aPos;
+  vLocal = pos;
   vUV = aUV;
   vNormal = normalize(mat3(uModel) * aNormal);
   gl_Position = uViewProj * w;
@@ -1161,27 +1189,68 @@ void main(){
   fragColor = vec4(col, 1.0);
 }`;
 
+  // Instanced car shader: one draw call per car-model part for all cars on track.
+  // Shares the exact carFS PBR/clear-coat body; per-instance tint carries per-car values:
+  //   metal parts (matId 4):  tint.rgb = metal colour
+  //   headlights (matId 5):   tint.y   = headlight intensity
+  //   tail lights (matId 6):  tint.x   = brake light intensity
+  function _patch(src, from, to) {
+    if (src.indexOf(from) < 0) throw new Error('Shader patch target not found: ' + from);
+    return src.replace(from, to);
+  }
+  const carInstVS = H + VERT_ATTRS + QATTR + CAR_INST_ATTRS + `
+uniform mat4 uViewProj;
+out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec2 vUV; out vec4 vTint;
+void main(){
+  vec3 pos = qDecode(aQPos);
+  vec4 w = iM0 * pos.x + iM1 * pos.y + iM2 * pos.z + iM3;
+  mat3 M3 = mat3(iM0.xyz, iM1.xyz, iM2.xyz);
+  vWorld = w.xyz; vLocal = pos; vUV = aUV; vTint = iTint;
+  vNormal = normalize(M3 * aNormal);
+  gl_Position = uViewProj * w;
+}`;
+  let carInstFS = carFS;
+  carInstFS = _patch(carInstFS, 'in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec2 vUV;',
+    'in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec2 vUV; in vec4 vTint;');
+  carInstFS = _patch(carInstFS, 'vec3 base = uMetalColor * (0.55 + 0.55 * ma.r);',
+    'vec3 base = uMetalColor * vTint.rgb * (0.55 + 0.55 * ma.r);');
+  carInstFS = _patch(carInstFS, 'col = base * uHeadLight * (5.4 + uCarNight * 1.8)',
+    'col = base * vTint.y * (5.4 + uCarNight * 1.8)');
+  carInstFS = _patch(carInstFS, 'col = base * uBrakeLight * (2.5 + uCarNight * 1.8)',
+    'col = base * vTint.x * (2.5 + uCarNight * 1.8)');
+
   // ---------------------------------------------------------------------------
   // Shadow pass
   // ---------------------------------------------------------------------------
-  const shadowVS = H + `
-layout(location=0) in vec3 aPos;
+  const shadowVS = H + QATTR + `
+layout(location=0) in vec3 aQPos;
 uniform mat4 uLightVP;
 uniform mat4 uModel;
-void main(){ gl_Position = uLightVP * uModel * vec4(aPos, 1.0); }`;
+void main(){ gl_Position = uLightVP * uModel * vec4(qDecode(aQPos), 1.0); }`;
   const shadowFS = H + `
 void main(){}`;
+  // Instanced car shadow caster: quantized base geometry + per-instance model matrix (loc 9..12)
+  const shadowCarVS = H + QATTR + `
+layout(location=0) in vec3 aQPos;
+` + CAR_INST_ATTRS + `
+uniform mat4 uLightVP;
+void main(){
+  vec3 pos = qDecode(aQPos);
+  vec4 w = iM0 * pos.x + iM1 * pos.y + iM2 * pos.z + iM3;
+  gl_Position = uLightVP * w;
+}`;
 
   // ---------------------------------------------------------------------------
   // Instanced geometry (trees, crowd, tyre walls): per-instance attributes at locations 5..7
   // iXA = (pos xyz, yaw rad), iXB = (scale xyz, phase 0..1), iTint = (rgb tint, wind: + sway m, - crowd bob)
   // ---------------------------------------------------------------------------
-  const instVS = H + VERT_ATTRS + INST_ATTRS + `
+  const instVS = H + VERT_ATTRS + QATTR + INST_ATTRS + `
 uniform mat4 uViewProj;
 uniform float uTime;
-out vec3 vWorld; out vec3 vNormal; out vec3 vColor; out vec4 vMat; out float vHeight; out float vWind;
+out vec3 vWorld; out vec3 vNormal; out vec3 vColor; out vec4 vMat; out vec4 vBake; out float vHeight; out float vWind;
 void main(){
-  vec3 p = aPos * iXB.xyz;
+  vec3 pos = qDecode(aQPos);
+  vec3 p = pos * iXB.xyz;
   vHeight = p.y;
   float wind = iTint.w;
   vWind = wind;
@@ -1202,15 +1271,16 @@ void main(){
   vWorld = w;
   vec3 n = aNormal / max(iXB.xyz, vec3(0.001));
   vNormal = normalize(vec3(n.x * c + n.z * s, n.y, -n.x * s + n.z * c));
-  float tintSel = step(0.5, aMat.z);
+  float tintSel = step(0.5, aMat.z * 4.0);
   vColor = aColor * mix(vec3(1.0), iTint.rgb, tintSel);
-  vMat = aMat;
+  vMat = aMat * 4.0;
+  vBake = aBake;
   gl_Position = uViewProj * vec4(w, 1.0);
 }`;
 
   const instFS = H + NOISE + ATMOS + SHADOW + `
 uniform float uNightLights;
-in vec3 vWorld; in vec3 vNormal; in vec3 vColor; in vec4 vMat; in float vHeight; in float vWind;
+in vec3 vWorld; in vec3 vNormal; in vec3 vColor; in vec4 vMat; in vec4 vBake; in float vHeight; in float vWind;
 out vec4 fragColor;
 void main(){
   vec3 N = normalize(vNormal);
@@ -1228,7 +1298,9 @@ void main(){
     foldAO = 0.80 + 0.20 * (0.5 + 0.5 * fold);
   }
   float groundAO = mix(0.62, 1.0, smoothstep(0.0, 1.4, vHeight));
-  float ao = (0.76 + 0.24 * clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * groundAO * foldAO;
+  // baked canopy AO (r) + sky visibility (g) from the static light bake
+  float bakedAO = mix(0.55, 1.0, clamp(vBake.r, 0.0, 1.0)) * mix(0.70, 1.0, clamp(vBake.g, 0.0, 1.0));
+  float ao = (0.76 + 0.24 * clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * groundAO * foldAO * bakedAO;
   float sh = shadowSample(vWorld, N, L) * ao;
   float ndl = max(dot(N, L), 0.0);
   float back = max(dot(N, L) * 0.5 + 0.5, 0.0);
@@ -1259,16 +1331,102 @@ void main(){
   fragColor = vec4(col, 1.0);
 }`;
 
-  const shadowInstVS = H + `
-layout(location=0) in vec3 aPos;
+  const shadowInstVS = H + QATTR + `
+layout(location=0) in vec3 aQPos;
 layout(location=5) in vec4 iXA;
 layout(location=6) in vec4 iXB;
 uniform mat4 uLightVP;
 void main(){
-  vec3 p = aPos * iXB.xyz;
+  vec3 p = qDecode(aQPos) * iXB.xyz;
   float c = cos(iXA.w), s = sin(iXA.w);
   vec3 w = vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c) + iXA.xyz;
   gl_Position = uLightVP * vec4(w, 1.0);
+}`;
+
+  // ---------------------------------------------------------------------------
+  // Far-tree billboard impostors
+  // Attribute-less camera-facing quad (6 vertices from gl_VertexID) + per-instance stream:
+  //   iXA = (x, y, z, 0), iXB = (halfWidth, scaleY, kind, seed), iTint = (canopy tint rgb, 0)
+  //   kind: 0 = cypress, 1 = stone pine, 2 = shrub.  Silhouette is evaluated analytically per pixel.
+  // ---------------------------------------------------------------------------
+  const impostorVS = H + INST_ATTRS + `
+uniform mat4 uViewProj;
+uniform vec3 uCamPos;
+out vec2 vUV; out vec3 vWorld; out vec4 vInfo; out vec3 vTint;
+void main(){
+  float cx = (gl_VertexID == 1 || gl_VertexID == 2 || gl_VertexID == 4) ? 1.0 : -1.0;
+  float cy = (gl_VertexID == 2 || gl_VertexID == 4 || gl_VertexID == 5) ? 1.0 : 0.0;
+  float kind = iXB.z;
+  float h = iXB.y * (kind < 0.5 ? 1.16 : (kind < 1.5 ? 1.06 : 1.0));
+  float w = iXB.x;
+  vec2 d = uCamPos.xz - iXA.xz;
+  float dl = length(d);
+  d = dl > 1e-3 ? d / dl : vec2(0.0, 1.0);
+  vec2 right = vec2(d.y, -d.x);
+  vec3 wp = vec3(iXA.x + right.x * cx * w, iXA.y + cy * h, iXA.z + right.y * cx * w);
+  vWorld = wp; vUV = vec2(cx, cy); vInfo = vec4(kind, iXB.w, w, h); vTint = iTint.rgb;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}`;
+
+  const impostorFS = H + NOISE + ATMOS + `
+in vec2 vUV; in vec3 vWorld; in vec4 vInfo; in vec3 vTint;
+out vec4 fragColor;
+
+float impostorMask(float x, float y, float kind, float seed){
+  float n1 = vnoise(vec2(x * 4.0 + seed * 17.0, y * 7.0 + seed * 31.0));
+  float n2 = vnoise(vec2(x * 11.0 + seed * 7.0, y * 19.0 + seed * 3.0));
+  float rag = (n1 - 0.5) * 0.20 + (n2 - 0.5) * 0.10;
+  if (kind < 0.5) {
+    // cypress: tall tapering teardrop on a short trunk
+    float w = 0.74 * sin(3.14159265 * pow(clamp(y, 0.0, 1.0), 0.60)) * (1.0 - 0.22 * y) + 0.06 * (1.0 - y);
+    w += rag * (0.30 + 0.70 * y);
+    float body = smoothstep(0.07, -0.05, abs(x) - max(w, 0.0)) * smoothstep(0.02, 0.07, y) * smoothstep(1.0, 0.955, y);
+    float trunk = smoothstep(0.085, 0.04, abs(x + (n1 - 0.5) * 0.03)) * smoothstep(0.06, 0.02, y);
+    return max(body, trunk);
+  } else if (kind < 1.5) {
+    // stone pine: slim leaning trunk under a flattened umbrella canopy
+    float lean = (seed - 0.5) * 0.22 * y;
+    float trunk = smoothstep(0.050, 0.024, abs(x - lean)) * smoothstep(0.10, 0.05, y) * step(y, 0.78);
+    vec2 d = vec2((x - lean * 1.2) / (0.80 + rag * 0.7), (y - 0.76) / (0.19 + rag * 0.35));
+    float canopy = smoothstep(1.02, 0.82, length(d));
+    float l1 = smoothstep(1.0, 0.82, length(vec2((x - 0.30) / 0.46, (y - 0.705) / 0.14)));
+    float l2 = smoothstep(1.0, 0.82, length(vec2((x + 0.34) / 0.44, (y - 0.70) / 0.13)));
+    float l3 = smoothstep(1.0, 0.82, length(vec2((x - lean) / 0.52, (y - 0.655) / 0.11)));
+    return max(max(trunk, canopy), max(l1, max(l2, l3)));
+  }
+  // shrub: low rounded clump
+  vec2 d = vec2(x / (0.85 + rag * 0.9), (y - 0.46) / (0.43 + rag * 0.55));
+  return smoothstep(1.02, 0.84, length(d));
+}
+
+void main(){
+  float x = vUV.x, y = vUV.y;
+  float kind = vInfo.x, seed = vInfo.y;
+  if (impostorMask(x, y, kind, seed) < 0.5) discard;
+  float n1 = vnoise(vec2(x * 5.0 + seed * 23.0, y * 9.0 + seed * 13.0));
+  float n2 = vnoise(vec2(x * 17.0 - seed * 5.0, y * 23.0 + seed * 41.0));
+  // fake canopy lighting: sun azimuth projected on the billboard's horizontal axis
+  vec3 rightAxis = normalize(cross(vec3(0.0, 1.0, 0.0), normalize(uCamPos - vWorld)));
+  vec2 sunXZ = normalize(uSunDir.xz + vec2(0.0001));
+  float side = dot(rightAxis.xz, sunXZ) * x; // > 0 on the sun-facing half
+  float lit = clamp(0.50 + 0.36 * side + 0.24 * (y - 0.45), 0.0, 1.0);
+  float ao = mix(0.42, 1.0, smoothstep(0.0, 0.82, y + (n1 - 0.5) * 0.20)) * (0.70 + 0.30 * smoothstep(0.15, 0.85, n1 * 0.55 + n2 * 0.45));
+  // pine trunks read as bark rather than green canopy
+  float barkMask = 0.0;
+  if (kind > 0.5 && kind < 1.5) {
+    float lean = (seed - 0.5) * 0.22 * y;
+    barkMask = (1.0 - smoothstep(0.46, 0.60, y)) * smoothstep(0.36, 0.14, abs(x - lean));
+  }
+  vec3 canopy = vTint * (0.80 + 0.35 * n2);
+  vec3 base = mix(canopy, vec3(0.060, 0.038, 0.022), barkMask);
+  vec3 sun = uSunLight * mix(vec3(0.28), vec3(0.52), lit) * mix(vec3(1.0), vec3(1.16, 1.18, 0.82), 1.0 - barkMask);
+  vec3 amb = ambientLight(vec3(0.0, 0.55, 0.84));
+  vec3 col = base * (sun + amb * (0.48 + 0.62 * ao));
+  // backlit rim translucency around the sun side
+  col += base * uSunGlow * pow(clamp(side * 0.5 + 0.5, 0.0, 1.0), 3.0) * (0.10 + 0.18 * (1.0 - y)) * (1.0 - barkMask);
+  col *= 0.72 + 0.28 * ao;
+  col = fogApply(col, vWorld);
+  fragColor = vec4(col, 1.0);
 }`;
 
   // ---------------------------------------------------------------------------
@@ -1645,9 +1803,12 @@ void main(){
     mountain: { vs: mountainVS, fs: mountainFS },
     ocean: { vs: oceanVS, fs: oceanFS },
     car: { vs: carVS, fs: carFS },
+    carInst: { vs: carInstVS, fs: carInstFS },
     shadow: { vs: shadowVS, fs: shadowFS },
     shadowInst: { vs: shadowInstVS, fs: shadowFS },
+    shadowCar: { vs: shadowCarVS, fs: shadowFS },
     inst: { vs: instVS, fs: instFS },
+    impostor: { vs: impostorVS, fs: impostorFS },
     beam: { vs: beamVS, fs: beamFS },
     particle: { vs: particleVS, fs: particleFS },
     decal: { vs: decalVS, fs: decalFS },

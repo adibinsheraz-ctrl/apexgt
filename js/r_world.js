@@ -34,6 +34,135 @@
     return c;
   }
 
+  // ---------------------------------------------------------------- spatially chunked static world
+  // Static props are authored into small MeshBuilders and routed into 128 m grid cells so the
+  // renderer can frustum-cull + occlusion-test them with tight AABBs. Big linear builders
+  // (kerbs / barriers) pick their chunk per segment.
+  const CHUNK_SIZE = 128;
+  function _mergeMB(dst, src) {
+    const base = dst.vertexCount, sv = src.verts, si = src.idx;
+    for (let i = 0; i < sv.length; i++) dst.verts.push(sv[i]);
+    for (let i = 0; i < si.length; i++) dst.idx.push(si[i] + base);
+  }
+  function makeChunks() {
+    const map = new Map();
+    return {
+      map,
+      at(x, z) {
+        const key = Math.floor(x / CHUNK_SIZE) + ',' + Math.floor(z / CHUNK_SIZE);
+        let mb = map.get(key);
+        if (!mb) { mb = new MeshBuilder(); mb._key = key; map.set(key, mb); }
+        return mb;
+      },
+      add(x, z, tmp) { _mergeMB(this.at(x, z), tmp); }
+    };
+  }
+
+  // ---------------------------------------------------------------- static light bake
+  // One-time voxel occupancy rasterisation of the static world + per-vertex hemisphere cone AO and
+  // sky-visibility rays. Results live in the quantised vertex bake channel (r = AO, g = sky).
+  const LIGHT_CELL = 3.0;
+  function _occKey(ix, iy, iz) { return ((ix + 2048) * 4096 + (iz + 2048)) * 256 + (iy + 64); }
+  function bakeStatic(chunks, terrain) {
+    const occ = new Set(), inv = 1 / LIGHT_CELL;
+    const mark = (x, y, z) => {
+      const iy = Math.floor(y * inv);
+      if (iy < -64 || iy > 190) return;
+      occ.add(_occKey(Math.floor(x * inv), iy, Math.floor(z * inv)));
+    };
+    const markTri = (ax, ay, az, bx, by, bz, cx, cy, cz) => {
+      const lab = Math.hypot(bx - ax, by - ay, bz - az), lbc = Math.hypot(cx - bx, cy - by, cz - bz), lca = Math.hypot(ax - cx, ay - cy, az - cz);
+      const steps = Math.max(1, Math.min(48, Math.ceil(Math.max(lab, lbc, lca) / 2.6)));
+      for (let p = 0; p <= steps; p++) {
+        const u = p / steps, v = (1 - u);
+        for (let q = 0; q <= steps - p; q++) {
+          const w = q / steps, t = (1 - u - w);
+          // barycentric: A*(1-u-w) + B*u + C*w  (p along AB, q along AC)
+          mark(ax * (1 - u - w) + bx * u + cx * w, ay * (1 - u - w) + by * u + cy * w, az * (1 - u - w) + bz * u + cz * w);
+        }
+        void v;
+      }
+    };
+    const markMB = (mb) => {
+      const v = mb.verts, ix = mb.idx;
+      for (let t = 0; t < ix.length; t += 3) {
+        const a = ix[t] * 15, b = ix[t + 1] * 15, c = ix[t + 2] * 15;
+        markTri(v[a], v[a + 1], v[a + 2], v[b], v[b + 1], v[b + 2], v[c], v[c + 1], v[c + 2]);
+      }
+    };
+    for (const mb of chunks.map.values()) markMB(mb);
+
+    const hit = (x, y, z) => occ.has(_occKey(Math.floor(x * inv), Math.floor(y * inv), Math.floor(z * inv)));
+    const aoD = [0.9, 2.0, 3.8, 6.4, 10.0], skyD = [2.2, 4.5, 8.0, 13.0, 20.0, 30.0, 44.0];
+    const rayAO = (ox, oy, oz, dx, dy, dz) => {
+      for (let k = 0; k < aoD.length; k++) {
+        const d = aoD[k] + 0.4;
+        if (hit(ox + dx * d, oy + dy * d, oz + dz * d)) return 1.0 - k * 0.13;
+      }
+      return 0;
+    };
+    const bakeMB = (mb, terrainMode) => {
+      const v = mb.verts, n = (v.length / 15) | 0;
+      if (mb.bakes.length < n * 4) mb.bakes = new Array(n * 4);
+      const sampleH = terrainMode ? terrain.sampleH : null;
+      for (let i = 0; i < n; i++) {
+        const o = i * 15, x = v[o], y = v[o + 1], z = v[o + 2], nx = v[o + 3], ny = v[o + 4], nz = v[o + 5];
+        let r, g;
+        if (terrainMode) {
+          // horizon scan over the terrain height field -> valley / slope sky visibility
+          let maxTan = -1;
+          for (let a = 0; a < 8; a++) {
+            const ang = a * 0.7853981634, dx = Math.cos(ang), dz = Math.sin(ang);
+            for (let k = 0; k < 6; k++) {
+              const d = [9, 18, 32, 52, 82, 125][k];
+              const t = (sampleH(x + dx * d, z + dz * d) - y - 0.25) / d;
+              if (t > maxTan) maxTan = t;
+            }
+          }
+          g = clamp(1 - Math.max(0, maxTan) * 1.15, 0.30, 1.0);
+          r = clamp(0.56 + 0.44 * g * smoothstep(0.12, 0.92, ny) + 0.10 * ny, 0.35, 1.0);
+        } else {
+          let tx, ty, tz;
+          if (Math.abs(ny) < 0.92) { tx = -nz; ty = 0; tz = nx; } else { tx = 1; ty = 0; tz = 0; }
+          const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
+          const bx = ny * tz - nz * ty, by = nz * tx - nx * tz, bz = nx * ty - ny * tx;
+          const s = 0.55, c = 0.835;
+          let occSum = rayAO(x + nx * 0.5, y + ny * 0.5, z + nz * 0.5, nx, ny, nz);
+          const tilt = [
+            [tx * s + nx * c, ty * s + ny * c, tz * s + nz * c], [-tx * s + nx * c, -ty * s + ny * c, -tz * s + nz * c],
+            [bx * s + nx * c, by * s + ny * c, bz * s + nz * c], [-bx * s + nx * c, -by * s + ny * c, -bz * s + nz * c]
+          ];
+          for (let k = 0; k < 4; k++) {
+            const d = tilt[k];
+            occSum += 0.72 * rayAO(x + d[0] * 0.5, y + d[1] * 0.5, z + d[2] * 0.5, d[0], d[1], d[2]);
+          }
+          let skyOcc = 0;
+          const sx = nx * 0.35, sz = nz * 0.35;
+          for (let k = 0; k < skyD.length; k++) {
+            const d = skyD[k];
+            if (hit(x + sx * d, y + d, z + sz * d)) { skyOcc = 1 - k * 0.11; break; }
+          }
+          r = clamp(1.0 - (occSum / 3.88) * 0.72, 0.42, 1.0);
+          g = clamp(1.0 - skyOcc * 0.75, 0.40, 1.0);
+        }
+        mb.bakes[i * 4] = r; mb.bakes[i * 4 + 1] = g; mb.bakes[i * 4 + 2] = 0; mb.bakes[i * 4 + 3] = 1;
+      }
+    };
+    for (const mb of chunks.map.values()) bakeMB(mb, false);
+    for (const part of terrain.parts) bakeMB(part.mb, true);
+    return occ.size;
+  }
+
+  // Oriented bounding boxes of big solid structures (pit bays, grandstand back walls + roofs,
+  // Riviera building volumes). The renderer uses them as conservative CPU occluders.
+  function addOccBox(occ, F, cx, cy, cz, sx, sy, sz) {
+    occ.push({
+      c: fp(F, cx, cy, cz),
+      ax: [F.rx, 0, F.rz], az: [F.tx, 0, F.tz],
+      h: [sx * 0.5, sy * 0.5, sz * 0.5]
+    });
+  }
+
   // ---------------------------------------------------------------- road / run-off / kerbs / barriers
   function buildRoad(mb, tr) {
     const N = tr.N, hw = tr.halfWidth, L = tr.length, ds = tr.ds, cols = [-1, 0, 1];
@@ -66,7 +195,7 @@
       }
     }
   }
-  function buildKerbs(wb, tr) {
+  function buildKerbs(wbAt, tr) {
     const N = tr.N, hw = tr.halfWidth, kw = tr.kerbWidth, cR = col('#c01822'), cW = col('#e9e7e2'), mK = [0.62, 0, 0, 0];
     const W = new Float32Array(N);
     for (let i = 0; i < N; i++) {
@@ -80,6 +209,7 @@
       const i1 = (i + 1) % N;
       if (!tr.kerb[i] || !tr.kerb[i1]) continue;
       const c = i % 2 ? cR : cW;
+      const wb = wbAt((tr.cx[i] + tr.cx[i1]) * 0.5, (tr.cz[i] + tr.cz[i1]) * 0.5);
       for (const side of [-1, 1]) {
         const p = (k, lat, y) => [tr.cx[k] + tr.rx[k] * side * lat, y, tr.cz[k] + tr.rz[k] * side * lat];
         wb.addQuad(p(i, hw - 0.02, 0.028), p(i1, hw - 0.02, 0.028), p(i1, hw + W[i1], 0.072), p(i, hw + W[i], 0.072), c, mK, { normal: [0, 1, 0], uvs: [[0, 0], [1, 0], [1, 1], [0, 1]] });
@@ -89,12 +219,13 @@
     }
   }
   function inPitZone(tr, s) { return s > tr.length - 22 || s < 150; }
-  function buildBarriers(wb, tr) {
+  function buildBarriers(wbAt, tr) {
     const N = tr.N, ds = tr.ds, wall = tr.wallOffset, L = tr.length;
     const cConc = col('#a9a7a2'), cConcD = col('#7b7975'), cTop = col('#8d8b86'), cRed = col('#b3121f'), cWht = col('#e8e6e0'), mB = [0.88, 0, 0, 0];
     for (let i = 0; i < N; i++) {
       const i1 = (i + 1) % N, sMid = (i + 0.5) * ds;
       const stripe = Math.floor(sMid / 7.0) % 2 ? cRed : cWht;
+      const wb = wbAt((tr.cx[i] + tr.cx[i1]) * 0.5, (tr.cz[i] + tr.cz[i1]) * 0.5);
       for (const side of [-1, 1]) {
         if (side === -1 && inPitZone(tr, sMid)) continue;
         const p = (k, off, y) => [tr.cx[k] + tr.rx[k] * side * off, y, tr.cz[k] + tr.rz[k] * side * off];
@@ -119,7 +250,9 @@
   }
 
   // ---------------------------------------------------------------- buildings
-  function addStand(wb, tr, rects, sCenter, length, side, latInner, tiers, exclusions, inst) {
+  function addStand(tr, rects, chunks, sCenter, length, side, latInner, tiers, exclusions, inst, occ) {
+    const wb = new MeshBuilder();
+    const bodies = [], heads = [];
     const F = frameAt(tr, sCenter, 0, side);
     const yaw = Math.atan2(-F.rz, F.rx);
     const segs = Math.max(2, Math.round(length / 14)), segLen = length / segs, depth = tiers * 0.92;
@@ -146,11 +279,11 @@
           const wp = fp(F, xx, topY, zz);
           const ph = rnd();
           const bob = -(0.55 + rnd() * 0.55);
-          inst.crowdBodies.push(wp[0], wp[1], wp[2], yaw, 1, hh, 1, ph, shirt[0], shirt[1], shirt[2], bob);
+          bodies.push(wp[0], wp[1], wp[2], yaw, 1, hh, 1, ph, shirt[0], shirt[1], shirt[2], bob);
           if (rnd() < 0.55) {
             const sk = skinCols[Math.floor(rnd() * skinCols.length)];
             const hs = 0.56 + rnd() * 0.10;
-            inst.crowdHeads.push(wp[0], wp[1] + hh - 0.005, wp[2], yaw, hs, 0.20 + rnd() * 0.04, hs * 0.74, ph, sk[0] * 1.2, sk[1] * 1.2, sk[2] * 1.2, bob);
+            heads.push(wp[0], wp[1] + hh - 0.005, wp[2], yaw, hs, 0.20 + rnd() * 0.04, hs * 0.74, ph, sk[0] * 1.2, sk[1] * 1.2, sk[2] * 1.2, bob);
           }
         }
       }
@@ -170,52 +303,66 @@
     for (let si = 0; si <= segs; si++) addFrameBox(wb, F, [roofFront + 0.42, (roofY - 0.1) / 2, -length / 2 + si * segLen], [0.36, roofY - 0.1, 0.36], cSteel, mMetal);
     addFrameBox(wb, F, [backLat, roofY - 0.75, 0], [0.4, 1.5, length], col('#4b4f5a'), [0.5, 0.3, 0, 0]);
     exclusions.push({ x: F.ox + F.rx * (latInner + depth / 2), z: F.oz + F.rz * (latInner + depth / 2), r: length / 2 + depth + 12 });
+    _mergeMB(chunks.at(F.ox, F.oz), wb);
+    if (bodies.length) inst.crowd.push({ bodies, heads, x: F.ox, z: F.oz });
+    // solid occluders: back wall slab + roof slab (both are full boxes of the stand)
+    addOccBox(occ, F, backLat, wallH / 2 - 0.1, 0, 0.5, wallH, length);
+    addOccBox(occ, F, (roofFront + roofBack) / 2, roofY, 0, roofBack - roofFront, 0.26, length + 1.6);
   }
 
-  function addPit(wb, tr, rects, exclusions) {
+  function addPit(tr, rects, exclusions, chunks, occ) {
     const wall = tr.wallOffset, side = -1, latInner = wall + 4.8, depth = 11.2, H = 6.9, bays = 12, bayLen = 13.2, s0 = -15.2;
     const mConc = [0.82, 0, 0, 0], mMetal = [0.35, 0.5, 0, 0], mAsph = [0.82, 0, 0, 0], mMatte = [0.9, 0, 0, 0];
     const cWallA = col('#e2e0da'), cWallB = col('#c9c7c1'), cRoof = col('#eceae5'), cSteel = col('#2a2e36'), cGarage = col('#0b0e13');
     const teamCols = ['#d81e2a', '#1156d6', '#f0b400', '#12894b', '#f05a0a', '#e8e8ec', '#5b2bd9', '#14161a', '#d81e2a', '#1156d6', '#f0b400', '#12894b'].map(h => col(h));
+    const emit = (cx, cz, fn) => { const tmp = new MeshBuilder(); fn(tmp); _mergeMB(chunks.at(cx, cz), tmp); };
     for (let b = 0; b < bays; b++) {
       const s = s0 + (b + 0.5) * bayLen, F = frameAt(tr, s, 0, side);
-      addFrameBox(wb, F, [(wall + latInner) / 2 + 0.1, 0.03, 0], [latInner - wall + 0.4, 0.05, bayLen + 0.4], col('#55585d'), mAsph, { topColor: col('#606368') });
-      addFrameBox(wb, F, [latInner + depth / 2, H / 2 + 0.06, 0], [depth, H, bayLen - 0.06], b % 2 ? cWallA : cWallB, mConc, { topColor: cRoof });
-      addFrameBox(wb, F, [latInner - 0.03, 2.12, 0], [0.2, 4.05, bayLen - 2.4], cGarage, [0.6, 0.2, 0.14, 0]);
-      addFrameBox(wb, F, [latInner + 0.04, 3.98, 0], [0.16, 0.12, bayLen - 3.4], col('#dfe9ff'), [0.3, 0, 1.1, 0]);
-      for (const sz of [-1, 1]) {
-        addFrameBox(wb, F, [latInner - 0.12, 2.08, sz * (bayLen / 2 - 0.85)], [0.42, 4.2, 0.42], cWallB, mConc);
-        addFrameBox(wb, F, [latInner - 0.45, H + 0.22, sz * (bayLen / 2 - 1.04)], [0.18, 2.1, 0.18], cSteel, mMetal);
-      }
-      addFrameBox(wb, F, [latInner - 0.12, 4.22, 0], [0.46, 0.42, bayLen - 1.4], cWallB, mConc);
-      addFrameBox(wb, F, [latInner - 0.1, 4.62, 0], [0.16, 0.2, bayLen - 2.2], teamCols[b % 12], [0.4, 0.2, 0.15, 0]);
-      addBoard(wb, F, latInner - 0.22, 5.12, 0, bayLen - 2.6, 0.78, -1, 0, rects.strips[(b * 5 + 3) % 13], { back: false, emis: 0.2 });
-      addFrameBox(wb, F, [latInner - 0.04, 6.12, 0], [0.14, 1.0, bayLen - 1.2], col('#0e1c30'), [0.08, 0.14, -2.0, 0]);
-      for (let m = 0; m <= 4; m++) addFrameBox(wb, F, [latInner - 0.13, 6.12, -(bayLen - 1.2) / 2 + m * (bayLen - 1.2) / 4], [0.1, 1.12, 0.09], col('#aeb6c2'), [0.3, 0.7, 0, 0]);
-      addFrameBox(wb, F, [latInner + depth / 2 - 1.1, H + 0.22, 0], [depth + 3.4, 0.36, bayLen + 0.04], cRoof, mConc, { topColor: col('#f4f3ef') });
-      addFrameBox(wb, F, [latInner - 2.75, H + 0.54, 0], [0.22, 0.46, bayLen + 0.04], cSteel, mMetal);
+      addOccBox(occ, F, latInner + depth / 2, H / 2 + 0.06, 0, depth, H, bayLen - 0.06);
+      emit(F.ox, F.oz, wb => {
+        addFrameBox(wb, F, [(wall + latInner) / 2 + 0.1, 0.03, 0], [latInner - wall + 0.4, 0.05, bayLen + 0.4], col('#55585d'), mAsph, { topColor: col('#606368') });
+        addFrameBox(wb, F, [latInner + depth / 2, H / 2 + 0.06, 0], [depth, H, bayLen - 0.06], b % 2 ? cWallA : cWallB, mConc, { topColor: cRoof });
+        addFrameBox(wb, F, [latInner - 0.03, 2.12, 0], [0.2, 4.05, bayLen - 2.4], cGarage, [0.6, 0.2, 0.14, 0]);
+        addFrameBox(wb, F, [latInner + 0.04, 3.98, 0], [0.16, 0.12, bayLen - 3.4], col('#dfe9ff'), [0.3, 0, 1.1, 0]);
+        for (const sz of [-1, 1]) {
+          addFrameBox(wb, F, [latInner - 0.12, 2.08, sz * (bayLen / 2 - 0.85)], [0.42, 4.2, 0.42], cWallB, mConc);
+          addFrameBox(wb, F, [latInner - 0.45, H + 0.22, sz * (bayLen / 2 - 1.04)], [0.18, 2.1, 0.18], cSteel, mMetal);
+        }
+        addFrameBox(wb, F, [latInner - 0.12, 4.22, 0], [0.46, 0.42, bayLen - 1.4], cWallB, mConc);
+        addFrameBox(wb, F, [latInner - 0.1, 4.62, 0], [0.16, 0.2, bayLen - 2.2], teamCols[b % 12], [0.4, 0.2, 0.15, 0]);
+        addBoard(wb, F, latInner - 0.22, 5.12, 0, bayLen - 2.6, 0.78, -1, 0, rects.strips[(b * 5 + 3) % 13], { back: false, emis: 0.2 });
+        addFrameBox(wb, F, [latInner - 0.04, 6.12, 0], [0.14, 1.0, bayLen - 1.2], col('#0e1c30'), [0.08, 0.14, -2.0, 0]);
+        for (let m = 0; m <= 4; m++) addFrameBox(wb, F, [latInner - 0.13, 6.12, -(bayLen - 1.2) / 2 + m * (bayLen - 1.2) / 4], [0.1, 1.12, 0.09], col('#aeb6c2'), [0.3, 0.7, 0, 0]);
+        addFrameBox(wb, F, [latInner + depth / 2 - 1.1, H + 0.22, 0], [depth + 3.4, 0.36, bayLen + 0.04], cRoof, mConc, { topColor: col('#f4f3ef') });
+        addFrameBox(wb, F, [latInner - 2.75, H + 0.54, 0], [0.22, 0.46, bayLen + 0.04], cSteel, mMetal);
+      });
     }
     // rooftop billboards
     for (const [s, rect, w] of [[36, rects.hero, 12.6], [94, rects.apex, 12.6]]) {
       const F = frameAt(tr, s, 0, side), h = w / 8;
-      addBoard(wb, F, latInner - 2.9, H + 1.9, 0, w, h, -1, 0, rect, { back: true, emis: 0.32 });
-      for (const sz of [-1, 1]) addFrameBox(wb, F, [latInner - 2.5, H + 1.25, sz * w * 0.35], [0.16, 1.6, 0.16], cSteel, mMetal);
+      emit(F.ox, F.oz, wb => {
+        addBoard(wb, F, latInner - 2.9, H + 1.9, 0, w, h, -1, 0, rect, { back: true, emis: 0.32 });
+        for (const sz of [-1, 1]) addFrameBox(wb, F, [latInner - 2.5, H + 1.25, sz * w * 0.35], [0.16, 1.6, 0.16], cSteel, mMetal);
+      });
     }
     // pit wall with sponsor boards
     const nav = [col('#d21c2a'), col('#f2f2ee')];
     for (let k = 0; k < 21; k++) {
       const s = -16 + (k + 0.5) * 8, Fw = frameAt(tr, s, 0, side), lx = wall + 1.15;
-      addFrameBox(wb, Fw, [lx, 0.5, 0], [0.42, 1.12, 8.06], col('#c6c4be'), mConc, { topColor: col('#d6d4cf') });
-      addBoard(wb, Fw, lx - 0.25, 1.38, 0, 6.6, 0.825, -1, 0, rects.strips[k % 13], { back: false, emis: 0.22 });
-      addFrameBox(wb, Fw, [lx, 0.99, 0], [0.16, 0.1, 8.06], nav[k % 2], mMatte);
+      emit(Fw.ox, Fw.oz, wb => {
+        addFrameBox(wb, Fw, [lx, 0.5, 0], [0.42, 1.12, 8.06], col('#c6c4be'), mConc, { topColor: col('#d6d4cf') });
+        addBoard(wb, Fw, lx - 0.25, 1.38, 0, 6.6, 0.825, -1, 0, rects.strips[k % 13], { back: false, emis: 0.22 });
+        addFrameBox(wb, Fw, [lx, 0.99, 0], [0.16, 0.1, 8.06], nav[k % 2], mMatte);
+      });
     }
     exclusions.push({ x: frameAt(tr, 22, latInner + depth / 2, side).ox, z: frameAt(tr, 22, latInner + depth / 2, side).oz, r: 62 });
     exclusions.push({ x: frameAt(tr, 104, latInner + depth / 2, side).ox, z: frameAt(tr, 104, latInner + depth / 2, side).oz, r: 66 });
   }
 
-  function addGantry(wb, tr, rects) {
+  function addGantry(tr, rects, chunks) {
     const F = frameAt(tr, 0, 0, 1), wall = tr.wallOffset, span = wall + 2.6;
     const cSteel = col('#1c2028'), mMetal = [0.35, 0.6, 0, 0], mMatte = [0.7, 0.1, 0, 0];
+    const wb = new MeshBuilder();
     for (const sx of [-1, 1]) {
       for (const sz of [-0.42, 0.42]) addFrameBox(wb, F, [sx * span, 4.3, sz], [0.32, 8.6, 0.32], cSteel, mMetal);
       for (let k = 0; k < 4; k++) {
@@ -233,18 +380,21 @@
       addBoard(wb, F, 0, 6.72, face * 0.28, 12.8, 1.6, 0, face, rects.hero, { back: false, emis: 0.3 });
       for (const sx of [-1, 1]) addBoard(wb, F, sx * 9.6, 6.72, face * 0.28, 4.6, 1.6, 0, face, rects.chequer, { back: false, emis: 0.2 });
     }
+    _mergeMB(chunks.at(F.ox, F.oz), wb);
     const pods = [];
     for (const cx of [-2.4, -1.2, 0, 1.2, 2.4]) pods.push(fp(F, cx, 5.42, -0.62));
     return pods;
   }
 
   // ---------------------------------------------------------------- trackside boards, tyres, poles, boats, trees
-  function addBoards(wb, tr, rects) {
+  function addBoards(tr, rects, chunks) {
     const wall = tr.wallOffset;
     const place = (s, side, strip, w, cy, h) => {
       const F = frameAt(tr, s, side * (wall + 0.98), side);
+      const wb = new MeshBuilder();
       addBoard(wb, F, 0, cy, 0, w, h, -1, 0, strip, { back: true, emis: 0.24 });
       for (const dz of [-w * 0.36, w * 0.36]) addFrameBox(wb, F, [0.2, (cy + h / 2) / 2, dz], [0.14, cy + h / 2, 0.14], col('#33373f'), [0.5, 0.5, 0, 0]);
+      _mergeMB(chunks.at(F.ox, F.oz), wb);
     };
     // main straight right side
     for (let k = 0; k < 10; k++) place(-34 + k * 17.6, 1, rects.strips[k % 13], 13.2, 1.44, 1.65);
@@ -275,48 +425,54 @@
     return out;
   }
 
-  // tyre barriers are GPU instances (450 tyres -> 1 draw call, base cylinder reused everywhere)
+  // tyre barriers are GPU instances, split per corner so each stack frustum-culls on its own
   function addTyres(inst, tr, corners) {
     const wall = tr.wallOffset;
     const dark = col('#141518'), red = col('#b01822'), white = col('#e3e1dc');
     const yaw = 0.7;
     for (const c of corners) {
       const side = c.curve > 0 ? -1 : 1; // outside of corner
+      const data = [], pc = tr.poseAtDistance(c.s, side * (wall - 1.25));
       for (let ds = -16; ds <= 34; ds += 2.1) {
         const s = (c.s + ds + tr.length) % tr.length, p = tr.poseAtDistance(s, side * (wall - 1.25));
         for (let row = 0; row < 3; row++) {
           const colr = row < 2 ? dark : (Math.round((ds + 16) / 2.1) % 2 ? red : white);
-          inst.tyres.push(p.x + (row - 1) * 0.03, 0.02 + row * 0.25, p.z, yaw + row * 0.5, 1, 1, 1, 0, colr[0], colr[1], colr[2], 0);
+          data.push(p.x + (row - 1) * 0.03, 0.02 + row * 0.25, p.z, yaw + row * 0.5, 1, 1, 1, 0, colr[0], colr[1], colr[2], 0);
         }
       }
+      if (data.length) inst.tyres.push({ data, x: pc.x, z: pc.z });
     }
   }
 
-  function addPoles(wb, tr, corners) {
+  function addPoles(tr, corners, chunks) {
     const wall = tr.wallOffset;
     const poleC = col('#4b5058'), mP = [0.4, 0.65, 0, 0], mIn = [0.4, 0.1, 0, 0];
     const place = (s, side) => {
       const lat = side * (wall + 3.4), p = tr.poseAtDistance(s, lat), top = 10.4;
+      const wb = new MeshBuilder();
       wb.addCylinder([p.x, 0, p.z], [p.x, top, p.z], 0.19, 0.11, 6, poleC, mP);
       const ax = -side * p.rx * 2.8, az = -side * p.rz * 2.8;
       wb.addCylinder([p.x, top, p.z], [p.x + ax, top + 0.25, p.z + az], 0.09, 0.07, 5, poleC, mP);
       const F = frameAt(tr, s, side * (wall + 0.6), side);
       addFrameBox(wb, F, [0, top + 0.2, 0], [1.15, 0.13, 0.38], col('#fff0d0'), [0.35, 0, 1.0, 0]);
+      _mergeMB(chunks.at(p.x, p.z), wb);
     };
     for (const s of [-24, 26, 76, 126, 168]) place(s, -1);
     for (const s of [-18, 32, 82, 132, 172]) place(s, 1);
     corners.forEach((c, i) => place((c.s + tr.length) % tr.length, c.curve > 0 ? -1 : 1));
   }
 
-  function addBoats(wb) {
-    const W = [1, 1, 1], hull = col('#efefec'), mW = [0.5, 0.05, 0.15, 0];
+  function addBoats(chunks) {
+    const hull = col('#efefec'), mW = [0.5, 0.05, 0.15, 0];
     for (const [x, z, a, sc] of [[760, 250, 0.5, 1.0], [900, 690, -0.4, 1.25], [560, 1080, 0.9, 1.1]]) {
+      const wb = new MeshBuilder();
       const F = { ox: x, oz: z, rx: Math.cos(a), rz: Math.sin(a), tx: -Math.sin(a), tz: Math.cos(a) };
       addFrameBox(wb, F, [0, SEA_Y + 0.45, 0], [2.3 * sc, 1.0, 7.5 * sc], hull, mW, { topColor: col('#d8d2c2') });
       addFrameBox(wb, F, [0, SEA_Y + 1.25, 1.0 * sc], [1.5 * sc, 0.75, 2.4 * sc], col('#e8e4d8'), mW);
       wb.addCylinder([x, SEA_Y + 1.0, z], [x, SEA_Y + 11 * sc, z], 0.11, 0.07, 5, col('#d8d8d8'), mW, { caps: false });
       const top = [x, SEA_Y + 11 * sc, z], bow = [x - F.tx * 3.2 * sc, SEA_Y + 1.5, z - F.tz * 3.2 * sc], stern = [x + F.tx * 0.5, SEA_Y + 1.5, z + F.tz * 0.5];
       wb.addTri(top, bow, stern, col('#f6f2e7'), mW, { normal: [-F.rx, 0, -F.rz] });
+      _mergeMB(chunks.at(x, z), wb);
     }
   }
 
@@ -366,20 +522,25 @@
     }
   }
 
-  function addClothProps(wb, tr) {
+  function addClothProps(tr, chunks) {
     const flagCols = [col('#d21c2a'), col('#f4c150'), col('#1858d6'), col('#e8e6e0'), col('#148c4d')];
     for (let k = 0; k < 10; k++) {
       const s = -18 + k * 18, F = frameAt(tr, s, tr.wallOffset + 15.8, -1);
+      const wb = new MeshBuilder();
       addClothFlag(wb, F.ox, 0, F.oz, Math.atan2(F.tz, F.tx) + 0.35, 2.3, 1.35, flagCols[k % flagCols.length]);
+      _mergeMB(chunks.at(F.ox, F.oz), wb);
     }
     for (const [s, side, lat, colr] of [[32, 1, tr.wallOffset + 16.5, col('#ece6da')], [78, 1, tr.wallOffset + 16.5, col('#d21c2a')], [330, -1, tr.wallOffset + 15.5, col('#ece6da')], [1110, -1, tr.wallOffset + 15.5, col('#f4c150')]]) {
       const F = frameAt(tr, s, side * lat, side);
+      const wb = new MeshBuilder();
       addClothCanopy(wb, F.ox, 3.6, F.oz, Math.atan2(F.tz, F.tx), 8.5, 5.2, 0.38, colr);
+      _mergeMB(chunks.at(F.ox, F.oz), wb);
     }
   }
 
   // ---------------------------------------------------------------- procedural Shape Grammar architecture
-  function buildRivieraBuildings(wb, tr, exclusions) {
+  function buildRivieraBuildings(tr, exclusions, chunks, occ) {
+    let wb = null; // per-building target builder, merged into its spatial chunk after each lot
     const rnd = rng32(44021);
     const palettes = [
       { wall: col('#dcd4c6'), trim: col('#f0ece4'), roof: col('#9e4e38'), glass: col('#122436') },
@@ -398,6 +559,7 @@
     const addBox = (F, cx, cy, cz, sx, sy, sz, c, mat) => addFrameBox(wb, F, [cx, cy, cz], [sx, sy, sz], c, mat);
     const applyVolume = (F, cx, baseY, cz, w, d, floors, floorH, pal, rule) => {
       const H = floors * floorH;
+      addOccBox(occ, F, cx, baseY + H / 2, cz, w, H, d); // solid main volume
       addBox(F, cx, baseY + H / 2, cz, w, H, d, pal.wall, mFacade);
       for (let fl = 1; fl <= floors; fl++) {
         const sy = baseY + fl * floorH;
@@ -443,6 +605,8 @@
       const pal = palettes[Math.floor(rnd() * palettes.length)];
       const kind = rnd();
       const w = 13 + rnd() * 9, d = 10 + rnd() * 7;
+      wb = new MeshBuilder();
+      addOccBox(occ, F, 0, h - 2.0, 0, w + 2.2, 5.2, d + 2.2); // podium base
       addBox(F, 0, h - 2.0, 0, w + 2.2, 5.2, d + 2.2, pal.trim, mFacade);
       const baseY = h + 0.6;
       if (kind < 0.34) {
@@ -456,32 +620,45 @@
         applyVolume(F, 0, baseY, 0, w * 0.95, d * 0.95, 2, 3.2, pal, 'villa');
         applyVolume(F, w * 0.15, baseY + 6.4, -d * 0.1, w * 0.56, d * 0.62, 1, 3.2, pal, 'pergola');
       }
+      _mergeMB(chunks.at(x, z), wb);
+      wb = null;
       exclusions.push({ x, z, r: Math.max(w, d) * 0.85 });
     }
   }
 
   // Three base tree meshes (cypress / stone pine / shrub) reused by hundreds of GPU instances.
   // Base vertex colours are white for tinted parts (aMat.z = 1 selects the per-instance tint); trunks use baked bark.
+  // Baked canopy lighting: r = canopy AO (deeper parts darker), g = sky visibility.
   function treeBaseMeshes() {
     const W = [1, 1, 1], bark = col('#4a3524');
     const mBark = [0.9, 0, 0, 0], mLeaf = [0.88, 0, 1, 0.55], mLeafHi = [0.88, 0, 1, 0.62];
     const cyp = new MeshBuilder();
+    cyp.setBake(0.72, 0.62);
     cyp.addCylinder([0, 0, 0], [0, 0.20, 0], 0.20, 0.12, 6, bark, mBark, { caps: false });
+    cyp.setBake(0.70, 0.68);
     cyp.addSphere([0, 0.54, 0], [1, 0.54, 1], 8, 5, W, mLeaf);
+    cyp.setBake(0.94, 0.95);
     cyp.addSphere([0, 0.84, 0], [0.62, 0.32, 0.62], 7, 4, [1.12, 1.12, 1.12], mLeafHi);
     const pine = new MeshBuilder();
+    pine.setBake(0.80, 0.70);
     pine.addCylinder([0, 0, 0], [0, 0.82, 0], 0.045, 0.03, 5, bark, mBark, { caps: false });
+    pine.setBake(0.74, 0.76);
     pine.addSphere([0, 0.88, 0], [1, 0.17, 0.90], 9, 4, W, mLeaf);
-    pine.addSphere([0.42, 0.80, -0.16], [0.64, 0.12, 0.58], 7, 4, [0.86, 0.86, 0.86], mLeaf);
+    pine.setBake(0.88, 0.92);
+    pine.addSphere([0.42, 0.82, -0.16], [0.64, 0.12, 0.58], 7, 4, [0.86, 0.86, 0.86], mLeaf);
     const bush = new MeshBuilder();
+    bush.setBake(0.68, 0.62);
     bush.addSphere([0, 0.5, 0], [1, 0.52, 0.9], 7, 4, W, [0.9, 0, 1, 0.4]);
     return { cyp, pine, bush };
   }
 
+  // Trees within TREE_LOD_DIST of the circuit stay full GPU instances; the rest become billboard
+  // impostors. Near trees are streamed per frame so each instance is frustum-culled individually.
+  const TREE_LOD_DIST = 175;
   function addTrees(inst, tr, exclusions) {
     const rnd = rng32(90210);
     const cCyp = [col('#2c4121'), col('#3a5029'), col('#25351c')], cPine = [col('#4a5c2c'), col('#5a6a33'), col('#3f5126')];
-    let placed = 0;
+    let placed = 0, far = 0;
     for (let n = 0; n < 2600 && placed < 330; n++) {
       const x = -1050 + rnd() * 2000, z = -700 + rnd() * 1750;
       if (landField(x, z) < 62) continue;
@@ -494,41 +671,68 @@
       if (h < 0.35 || h > 48) continue;
       const kind = rnd(), s = 0.82 + rnd() * 0.55, yaw = rnd() * TAU, ph = rnd();
       const c = (kind < 0.86 ? (kind < 0.46 ? cCyp : cPine) : cPine)[Math.floor(rnd() * 3)];
+      const near = ti.dist < TREE_LOD_DIST && ((inst.cypress.length + inst.pine.length) / 12) < 236;
       if (kind < 0.46) {
-        const H = (7 + rnd() * 5) * s;
-        inst.cypress.push(x, h, z, yaw, 0.95 * s, H, 0.95 * s, ph, c[0], c[1], c[2], 0.75 + rnd() * 0.5);
+        const H = (7 + rnd() * 5) * s, sx = 0.95 * s, sway = 0.75 + rnd() * 0.5;
+        if (near) inst.cypress.push(x, h, z, yaw, sx, H, sx, ph, c[0], c[1], c[2], sway);
+        else { inst.far.push(x, h, z, 0, sx, H, 0, ph, c[0], c[1], c[2], 0); far++; }
       } else if (kind < 0.86) {
-        const H = (5.5 + rnd() * 3.5) * s;
-        const sr = (3.0 + rnd() * 1.5) * s;
-        inst.pine.push(x, h, z, yaw, sr, H + 1.7 * s, sr * 0.94, ph, c[0], c[1], c[2], 0.45 + rnd() * 0.35);
+        const H = (5.5 + rnd() * 3.5) * s, sr = (3.0 + rnd() * 1.5) * s, sy = H + 1.7 * s, sway = 0.45 + rnd() * 0.35;
+        if (near) inst.pine.push(x, h, z, yaw, sr, sy, sr * 0.94, ph, c[0], c[1], c[2], sway);
+        else { inst.far.push(x, h, z, 0, sr, sy, 1, ph, c[0], c[1], c[2], 0); far++; }
       } else {
-        inst.bush.push(x, h, z, yaw, 2.1 * s, 2.0 * s, 1.9 * s, ph, c[0] * 0.9, c[1] * 0.9, c[2] * 0.9, 0.10 + rnd() * 0.10);
+        const sx = 2.1 * s, sy = 2.0 * s, sz = 1.9 * s, sway = 0.10 + rnd() * 0.10;
+        if (near) inst.bush.push(x, h, z, yaw, sx, sy, sz, ph, c[0] * 0.9, c[1] * 0.9, c[2] * 0.9, sway);
+        else { inst.far.push(x, h, z, 0, sx, sy, 2, ph, c[0] * 0.9, c[1] * 0.9, c[2] * 0.9, 0); far++; }
       }
       placed++;
     }
-    return placed;
+    return { placed, far };
   }
 
   // ---------------------------------------------------------------- terrain / ocean / mountains
+  // Terrain is split into 6x6 chunks with globally smooth normals (no seams) so off-screen
+  // sections are frustum-culled; horizon AO / sky visibility are baked per vertex.
   function buildTerrain(tr) {
-    const mb = new MeshBuilder(), X0 = -1500, X1 = 1500, Z0 = -1150, Z1 = 1750, G = 150;
-    const P2 = []; let hAt = null;
-    for (let i = 0; i <= G; i++) {
-      const row = [], z = lerp(Z0, Z1, i / G);
-      for (let j = 0; j <= G; j++) {
-        const x = lerp(X0, X1, j / G);
-        const ti = trackInfo(tr, x, z);
-        row.push([x, rawHeight(x, z, ti.dist), z]);
-      }
-      P2.push(row);
+    const X0 = -1500, X1 = 1500, Z0 = -1150, Z1 = 1750, G = 150, NC = 6, PER = G / NC, row = G + 1;
+    const H = new Float32Array(row * row), X = new Float32Array(row), Z = new Float32Array(row);
+    for (let j = 0; j <= G; j++) X[j] = lerp(X0, X1, j / G);
+    for (let i = 0; i <= G; i++) Z[i] = lerp(Z0, Z1, i / G);
+    for (let i = 0; i <= G; i++) for (let j = 0; j <= G; j++) {
+      const ti = trackInfo(tr, X[j], Z[i]);
+      H[i * row + j] = rawHeight(X[j], Z[i], ti.dist);
     }
-    void hAt;
-    addSmoothGrid(mb, P2, {
-      upNormal: true, mat: [0.95, 0, 0, 0],
-      colorFn: (i, j, p) => { const x = p[0], z = p[2]; return terrainColor(x, z, p[1], landField(x, z)); }
-    });
-    // split into chunks? single mesh is fine for the terrain pass
-    return { mb, P2 };
+    const NRM = new Float32Array(row * row * 3), dx = (X1 - X0) / G, dz = (Z1 - Z0) / G;
+    for (let i = 0; i <= G; i++) for (let j = 0; j <= G; j++) {
+      const j0 = Math.max(0, j - 1), j1 = Math.min(G, j + 1), i0 = Math.max(0, i - 1), i1 = Math.min(G, i + 1);
+      const dhx = (H[i * row + j1] - H[i * row + j0]) / ((j1 - j0) * dx);
+      const dhz = (H[i1 * row + j] - H[i0 * row + j]) / ((i1 - i0) * dz);
+      const l = Math.hypot(dhx, 1, dhz), o = (i * row + j) * 3;
+      NRM[o] = -dhx / l; NRM[o + 1] = 1 / l; NRM[o + 2] = -dhz / l;
+    }
+    const sampleH = (x, z) => {
+      const fx = clamp((x - X0) / (X1 - X0) * G, 0, G), fz = clamp((z - Z0) / (Z1 - Z0) * G, 0, G);
+      const j = Math.min(G - 1, Math.floor(fx)), i = Math.min(G - 1, Math.floor(fz));
+      const tx = fx - j, tz = fz - i, a = i * row + j;
+      return lerp(lerp(H[a], H[a + 1], tx), lerp(H[a + row], H[a + row + 1], tx), tz);
+    };
+    const parts = [];
+    for (let ci = 0; ci < NC; ci++) for (let cj = 0; cj < NC; cj++) {
+      const i0 = ci * PER, i1 = i0 + PER, j0 = cj * PER, j1 = j0 + PER, mb = new MeshBuilder(), w = PER + 1;
+      let yMin = Infinity, yMax = -Infinity;
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const k = i * row + j, x = X[j], y = H[k], z = Z[i], n = k * 3;
+        if (y < yMin) yMin = y; if (y > yMax) yMax = y;
+        mb._v([x, y, z], [NRM[n], NRM[n + 1], NRM[n + 2]], (j - j0) / PER, (i - i0) / PER,
+          terrainColor(x, z, y, landField(x, z)), [0.95, 0, 0, 0]);
+      }
+      for (let i = 0; i < PER; i++) for (let j = 0; j < PER; j++) {
+        const a = i * w + j, b = a + 1, d = a + w, e = d + 1;
+        mb.idx.push(a, d, b, b, d, e);
+      }
+      parts.push({ mb, bounds: { min: [X[j0], yMin - 0.5, Z[i0]], max: [X[j1], yMax + 0.5, Z[i1]] } });
+    }
+    return { parts, sampleH };
   }
 
   function buildMountains() {
@@ -566,29 +770,47 @@
   }
 
   function buildWorld(gl, tr) {
+    const t0 = (global.performance && global.performance.now) ? global.performance.now() : Date.now();
     const rects = P.atlasRects();
-    const wb = new MeshBuilder(), roadB = new MeshBuilder(), runB = new MeshBuilder();
-    const exclusions = [];
+    const chunks = makeChunks();
+    const roadB = new MeshBuilder(), runB = new MeshBuilder();
+    const exclusions = [], occ = [];
     // per-instance float streams (pos.xyz, yaw, scale.xyz, phase, tint.rgb, wind)
-    const inst = { cypress: [], pine: [], bush: [], crowdBodies: [], crowdHeads: [], tyres: [] };
-    buildRoad(roadB, tr); buildRunoff(runB, tr); buildKerbs(wb, tr); buildBarriers(wb, tr); buildGridMarks(wb, tr);
-    addPit(wb, tr, rects, exclusions);
-    addStand(wb, tr, rects, 50, 127, 1, tr.wallOffset + 6.2, 8, exclusions, inst);
-    addStand(wb, tr, rects, 332, 54, -1, tr.wallOffset + 7.0, 6, exclusions, inst);
-    addStand(wb, tr, rects, 1112, 58, -1, tr.wallOffset + 7.0, 6, exclusions, inst);
-    const pods = addGantry(wb, tr, rects);
-    addBoards(wb, tr, rects);
+    const inst = { cypress: [], pine: [], bush: [], far: [], crowd: [], tyres: [] };
+    const wbAt = (x, z) => chunks.at(x, z);
+    buildRoad(roadB, tr); buildRunoff(runB, tr);
+    buildKerbs(wbAt, tr); buildBarriers(wbAt, tr);
+    { const g = new MeshBuilder(); buildGridMarks(g, tr); _mergeMB(chunks.at(tr.grid[0].x, tr.grid[0].z), g); }
+    addPit(tr, rects, exclusions, chunks, occ);
+    addStand(tr, rects, chunks, 50, 127, 1, tr.wallOffset + 6.2, 8, exclusions, inst, occ);
+    addStand(tr, rects, chunks, 332, 54, -1, tr.wallOffset + 7.0, 6, exclusions, inst, occ);
+    addStand(tr, rects, chunks, 1112, 58, -1, tr.wallOffset + 7.0, 6, exclusions, inst, occ);
+    const pods = addGantry(tr, rects, chunks);
+    addBoards(tr, rects, chunks);
     const corners = findCorners(tr, 6);
     addTyres(inst, tr, corners);
-    addPoles(wb, tr, corners);
-    addBoats(wb);
-    addClothProps(wb, tr);
-    buildRivieraBuildings(wb, tr, exclusions);
-    const treeCount = addTrees(inst, tr, exclusions);
+    addPoles(tr, corners, chunks);
+    addBoats(chunks);
+    addClothProps(tr, chunks);
+    buildRivieraBuildings(tr, exclusions, chunks, occ);
+    const treeInfo = addTrees(inst, tr, exclusions);
+    const treeCount = treeInfo.placed;
     const terrain = buildTerrain(tr);
     const mtn = buildMountains();
     const oceanB = new MeshBuilder();
     oceanB.addQuad([-5200, SEA_Y, -4900], [5200, SEA_Y, -4900], [5200, SEA_Y, 5500], [-5200, SEA_Y, 5500], [1, 1, 1], [0, 0, 0, 0], { normal: [0, 1, 0], uvs: [[0, 0], [1, 0], [1, 1], [0, 1]] });
+
+    // one-time static light bake (voxel occupancy -> per-vertex AO + sky visibility)
+    const occCells = bakeStatic(chunks, terrain);
+
+    // upload world chunks + terrain chunks with tight AABBs for CPU frustum culling
+    const chunkList = [];
+    for (const mb of chunks.map.values()) {
+      if (!mb.idx.length) continue;
+      const mesh = mb.build(gl);
+      chunkList.push({ mesh, min: mesh.bounds.min, max: mesh.bounds.max, key: mb._key });
+    }
+    const terrainList = terrain.parts.map(pt => ({ mesh: pt.mb.build(gl), min: pt.bounds.min, max: pt.bounds.max }));
 
     // ---- instanced groups (procedural instancing: one VAO + one draw call per group) ----
     const TB = treeBaseMeshes();
@@ -597,26 +819,61 @@
     const tyreUnit = new MeshBuilder();
     tyreUnit.addCylinder([0, 0, 0], [0, 0.25, 0], 0.335, 0.335, 10, [1, 1, 1], [0.95, 0, 1, 0], { midBulge: 1.04, caps: false });
     const instanced = [];
-    const mk = (name, kind, mb, data) => {
-      if (!data.length) return;
+    const rndShuffle = rng32(77123);
+    const mk = (name, kind, mb, data, opts) => {
+      if (!data || !data.length) return;
       const mesh = global.GL.buildInstanced(gl, mb, data);
-      instanced.push({ name, kind, mesh, instances: mesh.instances });
+      const g = { name, kind, mesh, instances: mesh.instances, bounds: (opts && opts.bounds) || null };
+      if (opts && opts.dynamicTree) {
+        g.dynamicTree = true;
+        g.data = new Float32Array(data);
+        g.count = (data.length / 12) | 0;
+        g.mesh.instances = 0; // refilled per pass after per-instance frustum culling
+        // shuffled order lets the renderer thin trees uniformly on low-end perf levels
+        const order = new Uint16Array(g.count);
+        for (let i = 0; i < g.count; i++) order[i] = i;
+        for (let i = g.count - 1; i > 0; i--) { const j = Math.floor(rndShuffle() * (i + 1)); const t = order[i]; order[i] = order[j]; order[j] = t; }
+        g.order = order;
+        g.live = 0;
+      }
+      instanced.push(g);
     };
-    mk('cypress', 'tree', TB.cyp, inst.cypress);
-    mk('pine', 'tree', TB.pine, inst.pine);
-    mk('bush', 'shrub', TB.bush, inst.bush);
-    mk('crowdBodies', 'crowd', crowdUnit, inst.crowdBodies);
-    mk('crowdHeads', 'crowd', crowdUnit, inst.crowdHeads);
-    mk('tyres', 'tyre', tyreUnit, inst.tyres);
+    const dataBounds = (data, pad) => {
+      let minx = Infinity, miny = Infinity, minz = Infinity, maxx = -Infinity, maxy = -Infinity, maxz = -Infinity;
+      for (let i = 0; i < data.length; i += 12) {
+        const x = data[i], y = data[i + 1], z = data[i + 2];
+        const r = pad + Math.max(0.4, Math.max(data[i + 4], data[i + 6]) * 0.7), h = Math.max(0.6, data[i + 5] * 1.25);
+        if (x - r < minx) minx = x - r; if (x + r > maxx) maxx = x + r;
+        if (y < miny) miny = y; if (y + h > maxy) maxy = y + h;
+        if (z - r < minz) minz = z - r; if (z + r > maxz) maxz = z + r;
+      }
+      return { min: [minx, miny, minz], max: [maxx, maxy, maxz] };
+    };
+    mk('cypress', 'tree', TB.cyp, inst.cypress, { dynamicTree: true });
+    mk('pine', 'tree', TB.pine, inst.pine, { dynamicTree: true });
+    mk('bush', 'shrub', TB.bush, inst.bush, { dynamicTree: true });
+    inst.crowd.forEach((c, i) => {
+      mk('crowdBodies' + i, 'crowd', crowdUnit, c.bodies, { bounds: dataBounds(c.bodies, 0.5) });
+      mk('crowdHeads' + i, 'crowd', crowdUnit, c.heads, { bounds: dataBounds(c.heads, 0.5) });
+    });
+    inst.tyres.forEach((c, i) => mk('tyres' + i, 'tyre', tyreUnit, c.data, { bounds: dataBounds(c.data, 0.5) }));
     let instTris = 0, instCount = 0;
-    for (const g of instanced) { instTris += g.mesh.triCount; instCount += g.instances; }
+    for (const g of instanced) { instTris += g.mesh.baseTris * g.instances; instCount += g.instances; }
+    let worldTris = 0; for (const c of chunkList) worldTris += c.mesh.triCount;
+    let terrainTris = 0; for (const c of terrainList) terrainTris += c.mesh.triCount;
+    const t1 = (global.performance && global.performance.now) ? global.performance.now() : Date.now();
 
     return {
-      rects, pods, corners, treeCount, instanced,
-      world: wb.build(gl), road: roadB.build(gl), runoff: runB.build(gl),
-      terrain: terrain.mb.build(gl), mountains: mtn.build(gl), ocean: oceanB.build(gl),
+      rects, pods, corners, treeCount, impostorCount: treeInfo.far, instanced, occluders: occ,
+      chunks: chunkList, terrainChunks: terrainList,
+      impostors: new Float32Array(inst.far),
+      road: roadB.build(gl), runoff: runB.build(gl), mountains: mtn.build(gl), ocean: oceanB.build(gl),
       terrainHeight: (x, z) => rawHeight(x, z, trackInfo(tr, x, z).dist),
-      stats: { worldTris: wb.idx.length / 3, roadTris: roadB.idx.length / 3, terrainTris: terrain.mb.idx.length / 3, instTris, instCount }
+      stats: {
+        worldTris, roadTris: roadB.idx.length / 3, terrainTris, instTris, instCount,
+        chunkCount: chunkList.length, terrainChunks: terrainList.length,
+        impostors: treeInfo.far, occCells, bakeMs: Math.round(t1 - t0)
+      }
     };
   }
 

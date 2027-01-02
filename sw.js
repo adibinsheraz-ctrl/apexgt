@@ -1,26 +1,26 @@
 /* APEX GT — local asset cache service worker for smooth low-end & offline play */
-const CACHE_NAME = 'apexgt-cache-v2';
+const CACHE_NAME = 'apexgt-cache-v3';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './manifest.json',
   './icon.svg',
-  './js/math.js',
-  './js/track.js',
-  './js/physics.js',
-  './js/glutil.js',
-  './js/shaders.js',
-  './js/r_props.js',
-  './js/r_pbr.js',
-  './js/r_atlas.js',
-  './js/r_car.js',
-  './js/r_world.js',
-  './js/renderer.js?v=3.0',
-  './js/audio.js',
-  './js/hud.js',
-  './js/ui.js',
-  './js/game.js'
+  './js/math.js?v=3.1',
+  './js/track.js?v=3.1',
+  './js/physics.js?v=3.1',
+  './js/glutil.js?v=3.1',
+  './js/shaders.js?v=3.1',
+  './js/r_props.js?v=3.1',
+  './js/r_pbr.js?v=3.1',
+  './js/r_atlas.js?v=3.1',
+  './js/r_car.js?v=3.1',
+  './js/r_world.js?v=3.1',
+  './js/renderer.js?v=3.1',
+  './js/audio.js?v=3.1',
+  './js/hud.js?v=3.1',
+  './js/ui.js?v=3.1',
+  './js/game.js?v=3.1'
 ];
 
 self.addEventListener('install', (event) => {

@@ -14,10 +14,6 @@
     const m = Math.floor(t / 60), s = t - m * 60;
     return m + ':' + (s < 10 ? '0' : '') + s.toFixed(3);
   }
-  function fmtShort(t) {
-    if (t == null || !isFinite(t) || t <= 0) return '—';
-    return t.toFixed(1);
-  }
 
   const HUD = {
     init(track) {

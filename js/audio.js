@@ -155,6 +155,31 @@
         this.boostN = mkNoise('highpass', 1900, 0.65);
         this.rumble = mkNoise('lowpass', 240, 0.9);
 
+        // --- synthesized ambient soundscape (pure procedural synthesis: noise + biquads + sub-audio LFOs) ---
+        const mkAmb = (type, freq, q, gain) => {
+          const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+          const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+          const g = ctx.createGain(); g.gain.value = gain;
+          src.connect(f); f.connect(g); g.connect(this.master); src.start();
+          return { f, g, base: gain };
+        };
+        this.surf = mkAmb('lowpass', 430, 0.5, 0.045);      // Mediterranean surf washing the shore
+        this.breeze = mkAmb('bandpass', 760, 0.55, 0.02);   // breeze through pines & palms
+        this.crowd = mkAmb('bandpass', 430, 0.9, 0.018);    // distant grandstand murmur (body)
+        this.crowdHi = mkAmb('bandpass', 1050, 1.3, 0.008); // crowd shimmer (upper formant)
+        this.roll = mkAmb('lowpass', 170, 0.7, 0);          // tyre rolling contact on tarmac
+        this.grit = mkAmb('bandpass', 2300, 0.85, 0);       // surface grain / gravel spray
+        // slow surf sets, gusts and crowd swell: sub-audio oscillators summed into the layer gains
+        const mkLfo = (freq, depth, param) => {
+          const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = freq;
+          const lg = ctx.createGain(); lg.gain.value = depth;
+          o.connect(lg); lg.connect(param); o.start();
+        };
+        mkLfo(0.13, 0.028, this.surf.g.gain);
+        mkLfo(0.08, 0.012, this.surf.g.gain);
+        mkLfo(0.21, 0.011, this.breeze.g.gain);
+        mkLfo(0.57, 0.007, this.crowd.g.gain);
+
         this._applyProfile(this.carModel);
         this.started = true;
       } catch (e) {
@@ -251,6 +276,22 @@
       set(this.boostN.g.gain, (active && s.boosting && !s.menu) ? (prof.electric ? 0.08 : 0.15) : 0, 0.05);
       const rumbleG = (active && s.off && !s.menu) ? clamp(spdMs / 36, 0, 1) * 0.34 : 0;
       set(this.rumble.g.gain, rumbleG, 0.06);
+
+      // synthesized ambient bed: surf, breeze, crowd murmur, tyre roll & surface grit
+      const menuMode = !!s.menu, pausedS = !!s.paused;
+      const ambK = active ? (pausedS ? 0.55 : 1) : 0.45;
+      set(this.surf.g.gain, (menuMode ? 0.06 : 0.042) * (0.55 + 0.45 * spd) * ambK, 0.25);
+      set(this.breeze.g.gain, (0.022 + spd * 0.05) * ambK, 0.2);
+      set(this.breeze.f.frequency, 640 + spd * 520 + Math.sin(t * 0.23) * 140, 0.25);
+      const excite = clamp(slip * 0.5 + (s.boosting ? 0.35 : 0), 0, 1);
+      const crowdK = menuMode ? 0.016 : (0.022 + excite * 0.02 + spd * 0.012);
+      set(this.crowd.g.gain, crowdK * ambK, 0.2);
+      set(this.crowdHi.g.gain, crowdK * 0.45 * ambK, 0.2);
+      const racing = active && !menuMode && !pausedS;
+      set(this.roll.g.gain, racing ? Math.min(spd, 1.1) * 0.11 : 0, 0.06);
+      set(this.roll.f.frequency, 120 + spd * 300, 0.06);
+      set(this.grit.g.gain, racing ? spd * (s.off ? 0.075 : 0.028) : 0, 0.06);
+      set(this.grit.f.frequency, (s.off ? 900 : 1900) + spd * 1500, 0.06);
 
       // kerb strip thump
       if (active && !s.menu && !s.paused && (s.onKerb || 0) > 0.15 && spdMs > 8) {
@@ -368,17 +409,37 @@
       src.start(t, Math.random()); src.stop(t + 0.1);
     }
 
+    // Synthesized crowd cheer swell: three band-passed noise bursts with rising/falling envelopes
+    cheer(power) {
+      if (!this.ctx || this.ctx.state !== 'running') return;
+      const ctx = this.ctx, t = ctx.currentTime, pw = clamp(power || 0.6, 0.1, 1);
+      for (let i = 0; i < 3; i++) {
+        const src = ctx.createBufferSource(); src.buffer = this.noiseBuf;
+        src.playbackRate.value = 0.8 + i * 0.18;
+        const f = ctx.createBiquadFilter(); f.type = 'bandpass';
+        f.frequency.setValueAtTime(380 + i * 260, t); f.frequency.linearRampToValueAtTime(760 + i * 320, t + 0.5);
+        f.Q.value = 1.1 + i * 0.3;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.085 * pw * (1 - i * 0.22), t + 0.35 + i * 0.08);
+        g.gain.exponentialRampToValueAtTime(0.0004, t + 1.5 + i * 0.25);
+        src.connect(f); f.connect(g); g.connect(this.master);
+        src.start(t, Math.random() * 1.2); src.stop(t + 1.9);
+      }
+    }
+
     ui() { this.tone(760, 0.055, 'triangle', 0.06); }
     select() { this.tone(980, 0.045, 'triangle', 0.05); }
     beep() { this.tone(620, 0.17, 'square', 0.10); this.tone(310, 0.17, 'sine', 0.08); }
-    go() { this.tone(1180, 0.55, 'sawtooth', 0.11); this.tone(590, 0.55, 'square', 0.07); }
-    lap() { this.tone(988, 0.12, 'triangle', 0.10); this.tone(1318, 0.26, 'triangle', 0.10, 0.1); }
-    best() { this.tone(784, 0.1, 'triangle', 0.10); this.tone(1046, 0.1, 'triangle', 0.10, 0.08); this.tone(1568, 0.3, 'triangle', 0.09, 0.16); }
+    go() { this.tone(1180, 0.55, 'sawtooth', 0.11); this.tone(590, 0.55, 'square', 0.07); this.cheer(0.9); }
+    lap() { this.tone(988, 0.12, 'triangle', 0.10); this.tone(1318, 0.26, 'triangle', 0.10, 0.1); this.cheer(0.55); }
+    best() { this.tone(784, 0.1, 'triangle', 0.10); this.tone(1046, 0.1, 'triangle', 0.10, 0.08); this.tone(1568, 0.3, 'triangle', 0.09, 0.16); this.cheer(0.85); }
     warn() { this.tone(440, 0.12, 'square', 0.05); this.tone(330, 0.12, 'square', 0.05, 0.14); }
     finish() {
       const notes = [523, 659, 784, 1047, 1318, 1568];
       for (let i = 0; i < notes.length; i++) this.tone(notes[i], 0.42, 'triangle', 0.10, i * 0.09);
       this.tone(261, 0.9, 'sawtooth', 0.05, 0.1);
+      this.cheer(1.0);
     }
     countdownTick() { this.tone(700, 0.08, 'square', 0.08); }
   }

@@ -1,4 +1,4 @@
-/* APEX GT — WebGL2 helpers and procedural mesh builder */
+/* APEX GT — WebGL2 helpers and procedural mesh builder (mesh quantization + dynamic instancing) */
 (function (global) {
   'use strict';
   const { clamp, lerp } = global.MathX;
@@ -58,17 +58,108 @@
   function add3(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
   function mul3(a, k) { return [a[0] * k, a[1] * k, a[2] * k]; }
 
+  // Source (float) vertex layout used by MeshBuilder before quantization.
   const VERTEX_STRIDE = 15; // pos3 normal3 uv2 color3 mat4
+  // Quantized GPU vertex layout (32 bytes, down from 60):
+  //   +0  pos    3 x int16 normalized (decoded in shader: aQPos * uQScale + uQOffset)
+  //   +8  normal 3 x int8 normalized
+  //   +12 uv     2 x float32
+  //   +20 color  3 x uint8 normalized
+  //   +24 mat    4 x int8 normalized, decoded * 4.0 in shader
+  //   +28 bake   4 x uint8 normalized (r = baked AO, g = baked sky visibility)
+  const QSTRIDE = 32;
+
+  function _quantize(verts, indices, bakes) {
+    const n = (verts.length / VERTEX_STRIDE) | 0;
+    let minx = Infinity, miny = Infinity, minz = Infinity, maxx = -Infinity, maxy = -Infinity, maxz = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const v = i * 15, x = verts[v], y = verts[v + 1], z = verts[v + 2];
+      if (x < minx) minx = x; if (x > maxx) maxx = x;
+      if (y < miny) miny = y; if (y > maxy) maxy = y;
+      if (z < minz) minz = z; if (z > maxz) maxz = z;
+    }
+    if (!n) { minx = miny = minz = maxx = maxy = maxz = 0; }
+    const cx = (minx + maxx) * 0.5, cy = (miny + maxy) * 0.5, cz = (minz + maxz) * 0.5;
+    const hx = Math.max((maxx - minx) * 0.5, 1e-4), hy = Math.max((maxy - miny) * 0.5, 1e-4), hz = Math.max((maxz - minz) * 0.5, 1e-4);
+    const buf = new ArrayBuffer(n * QSTRIDE);
+    const i16 = new Int16Array(buf), i8 = new Int8Array(buf), u8 = new Uint8Array(buf), f32 = new Float32Array(buf);
+    const sx = 32767 / hx, sy = 32767 / hy, sz = 32767 / hz;
+    for (let i = 0; i < n; i++) {
+      const v = i * 15;
+      const q16 = i * 16, b8 = i * 32, f8 = i * 8;
+      i16[q16] = Math.max(-32767, Math.min(32767, Math.round((verts[v] - cx) * sx)));
+      i16[q16 + 1] = Math.max(-32767, Math.min(32767, Math.round((verts[v + 1] - cy) * sy)));
+      i16[q16 + 2] = Math.max(-32767, Math.min(32767, Math.round((verts[v + 2] - cz) * sz)));
+      i16[q16 + 3] = 0;
+      i8[b8 + 8] = Math.round(clamp(verts[v + 3], -1, 1) * 127);
+      i8[b8 + 9] = Math.round(clamp(verts[v + 4], -1, 1) * 127);
+      i8[b8 + 10] = Math.round(clamp(verts[v + 5], -1, 1) * 127);
+      i8[b8 + 11] = 0;
+      f32[f8 + 3] = verts[v + 6];
+      f32[f8 + 4] = verts[v + 7];
+      u8[b8 + 20] = Math.round(clamp(verts[v + 8], 0, 1) * 255);
+      u8[b8 + 21] = Math.round(clamp(verts[v + 9], 0, 1) * 255);
+      u8[b8 + 22] = Math.round(clamp(verts[v + 10], 0, 1) * 255);
+      u8[b8 + 23] = 0;
+      i8[b8 + 24] = Math.round(clamp(verts[v + 11] / 4, -1, 1) * 127);
+      i8[b8 + 25] = Math.round(clamp(verts[v + 12] / 4, -1, 1) * 127);
+      i8[b8 + 26] = Math.round(clamp(verts[v + 13] / 4, -1, 1) * 127);
+      i8[b8 + 27] = Math.round(clamp(verts[v + 14] / 4, -1, 1) * 127);
+      if (bakes && bakes.length >= (i + 1) * 4) {
+        u8[b8 + 28] = Math.round(clamp(bakes[i * 4], 0, 1) * 255);
+        u8[b8 + 29] = Math.round(clamp(bakes[i * 4 + 1], 0, 1) * 255);
+        u8[b8 + 30] = Math.round(clamp(bakes[i * 4 + 2], 0, 1) * 255);
+        u8[b8 + 31] = Math.round(clamp(bakes[i * 4 + 3], 0, 1) * 255);
+      } else {
+        u8[b8 + 28] = 255; u8[b8 + 29] = 255; u8[b8 + 30] = 0; u8[b8 + 31] = 255;
+      }
+    }
+    return { buf, n, qScale: [hx, hy, hz], qOffset: [cx, cy, cz], bounds: { min: [minx, miny, minz], max: [maxx, maxy, maxz] }, reverse: indices ? new Uint32Array(indices) : null };
+  }
+
+  function _setupBaseAttribs(gl) {
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.SHORT, true, QSTRIDE, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.BYTE, true, QSTRIDE, 8);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, QSTRIDE, 12);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.UNSIGNED_BYTE, true, QSTRIDE, 20);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.BYTE, true, QSTRIDE, 24);
+    gl.enableVertexAttribArray(8); gl.vertexAttribPointer(8, 4, gl.UNSIGNED_BYTE, true, QSTRIDE, 28);
+  }
+
+  function _buildQ(gl, q) {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, q.buf, gl.STATIC_DRAW);
+    const ibo = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, q.reverse, gl.STATIC_DRAW);
+    _setupBaseAttribs(gl);
+    return { vao, vbo, ibo, count: q.reverse.length, triCount: q.reverse.length / 3, vertexCount: q.n, qScale: q.qScale, qOffset: q.qOffset, bounds: q.bounds };
+  }
 
   class MeshBuilder {
     constructor() {
       this.verts = [];
       this.idx = [];
+      this.bakes = []; // 4 floats per vertex: baked AO, sky visibility, spare, spare
+      this.mats = [];  // temporary material copy used by the static light baker, dropped after build
+      this.bake = [1, 1, 0, 1];
     }
     get vertexCount() { return this.verts.length / VERTEX_STRIDE; }
+    setBake(ao, sky, spare, w) { this.bake = [ao, sky, spare || 0, w === undefined ? 1 : w]; return this; }
+    resetBake() { this.bake = [1, 1, 0, 1]; return this; }
     _v(p, n, u, v, c, m) {
       this.verts.push(p[0], p[1], p[2], n[0], n[1], n[2], u, v, c[0], c[1], c[2], m[0], m[1], m[2], m[3]);
+      const b = this.bake; this.bakes.push(b[0], b[1], b[2], b[3]);
+      this.mats.push(m[0], m[1], m[2], m[3]);
       return this.verts.length / VERTEX_STRIDE - 1;
+    }
+    _bakeFor(vi, ao, sky, spare, w) {
+      if (!this.bakes.length) this.bakes = new Array(this.vertexCount * 4).fill(1);
+      const o = vi * 4;
+      this.bakes[o] = ao; this.bakes[o + 1] = sky; this.bakes[o + 2] = spare || 0; this.bakes[o + 3] = w === undefined ? 1 : w;
     }
     addQuad(p1, p2, p3, p4, c, m, opts = {}) {
       let n = opts.normal || norm3(cross3(sub3(p2, p1), sub3(p4, p1)));
@@ -130,7 +221,6 @@
       let ax = norm3(cross3(ref, ay));
       let az = cross3(ax, ay);
       const base = this.vertexCount;
-      const rings = opts.rings || 1;
       const smooth = opts.smooth !== false;
       const ringCount = (opts.midBulge ? 3 : 2);
       for (let ri = 0; ri < ringCount; ri++) {
@@ -196,76 +286,106 @@
       }
     }
     build(gl) {
-      const vao = gl.createVertexArray();
-      gl.bindVertexArray(vao);
-      const vbo = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.verts), gl.STATIC_DRAW);
-      const ibo = gl.createBuffer();
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(this.idx), gl.STATIC_DRAW);
-      const st = VERTEX_STRIDE * 4;
-      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, st, 0);
-      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, st, 12);
-      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, st, 24);
-      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, st, 32);
-      gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, st, 44);
-      gl.bindVertexArray(null);
-      return { vao, vbo, ibo, count: this.idx.length, triCount: this.idx.length / 3 };
+      const q = _quantize(this.verts, this.idx, this.bakes);
+      return _buildQ(gl, q);
     }
   }
 
-  // arbitrary triangle soup mesh from raw arrays (for dynamic fx / fullscreen etc.)
+  // arbitrary triangle soup mesh from raw float arrays, quantized on upload
   function createRawMesh(gl, verts, indices, dynamic = false) {
-    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-    const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, verts, dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
-    const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
-    const st = VERTEX_STRIDE * 4;
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, st, 0);
-    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, st, 12);
-    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, st, 24);
-    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, st, 32);
-    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, st, 44);
-    gl.bindVertexArray(null);
-    return { vao, vbo, ibo, count: indices.length };
+    const q = _quantize(verts, indices, null);
+    if (dynamic) q.reverse = new Uint32Array(indices);
+    return _buildQ(gl, q);
   }
 
-  // Instanced mesh: base geometry from a MeshBuilder + per-instance float data (12 floats each:
-  // posX,posY,posZ,yaw, scaleX,scaleY,scaleZ,phase, r,g,b,wind). Instance attrs live at locations 5..7.
-  function buildInstanced(gl, mb, instances, count) {
-    const vao = gl.createVertexArray();
-    gl.bindVertexArray(vao);
-    const vbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mb.verts), gl.STATIC_DRAW);
-    const ibo = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(mb.idx), gl.STATIC_DRAW);
-    const st = VERTEX_STRIDE * 4;
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, st, 0);
-    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, st, 12);
-    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, st, 24);
-    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, st, 32);
-    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, st, 44);
-    const n = count === undefined ? (instances.length / 12) | 0 : count;
+  // Instanced mesh: quantized base geometry from a MeshBuilder + per-instance float data
+  // (12 floats each: posX,posY,posZ,yaw, scaleX,scaleY,scaleZ,phase, r,g,b,wind).
+  // Dynamic meshes reserve `count` slots and are refilled per frame with updateInstances().
+  function buildInstanced(gl, mb, instances, count, dynamic = false) {
+    const q = _quantize(mb.verts, mb.idx, mb.bakes);
+    const base = _buildQ(gl, q);
+    gl.bindVertexArray(base.vao);
+    const n = count === undefined ? ((instances && instances.length ? instances.length / 12 : 0) | 0) : (count | 0);
     const inst = new Float32Array(n * 12);
-    const lim = Math.min(n * 12, instances.length);
-    for (let i = 0; i < lim; i++) inst[i] = instances[i];
+    if (instances) { const lim = Math.min(n * 12, instances.length); for (let i = 0; i < lim; i++) inst[i] = instances[i]; }
     const ivbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, ivbo);
-    gl.bufferData(gl.ARRAY_BUFFER, inst, gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, inst, dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
     const is = 48;
     gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, is, 0); gl.vertexAttribDivisor(5, 1);
     gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, is, 16); gl.vertexAttribDivisor(6, 1);
     gl.enableVertexAttribArray(7); gl.vertexAttribPointer(7, 4, gl.FLOAT, false, is, 32); gl.vertexAttribDivisor(7, 1);
     gl.bindVertexArray(null);
-    return { vao, vbo, ibo, ivbo, count: mb.idx.length, triCount: (mb.idx.length / 3) * n, instances: n };
+    const baseTris = base.triCount;
+    return {
+      vao: base.vao, vbo: base.vbo, ibo: base.ibo, ivbo, count: base.count, baseTris,
+      triCount: baseTris * n, instances: n, maxInstances: n, dynamic: !!dynamic,
+      qScale: base.qScale, qOffset: base.qOffset, bounds: base.bounds
+    };
+  }
+
+  function updateInstances(gl, mesh, data, count) {
+    if (!mesh || !mesh.ivbo) return;
+    const n = Math.min(count | 0, mesh.maxInstances);
+    if (n <= 0) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.ivbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * 12);
+  }
+
+  // Instanced wheel/car buffer: 20 floats per instance = 4x4 model matrix columns (16) + metal tint rgba (4).
+  // Instance attributes live at locations 9..13 (4 matrix columns + tint).
+  function buildCarInstanced(gl, mb, maxInstances) {
+    const q = _quantize(mb.verts, mb.idx, mb.bakes);
+    const base = _buildQ(gl, q);
+    gl.bindVertexArray(base.vao);
+    const n = Math.max(1, maxInstances | 0);
+    const ivbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, ivbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(n * 20), gl.DYNAMIC_DRAW);
+    const is = 80;
+    for (let k = 0; k < 4; k++) {
+      gl.enableVertexAttribArray(9 + k);
+      gl.vertexAttribPointer(9 + k, 4, gl.FLOAT, false, is, k * 16);
+      gl.vertexAttribDivisor(9 + k, 1);
+    }
+    gl.enableVertexAttribArray(13);
+    gl.vertexAttribPointer(13, 4, gl.FLOAT, false, is, 64);
+    gl.vertexAttribDivisor(13, 1);
+    gl.bindVertexArray(null);
+    return {
+      vao: base.vao, vbo: base.vbo, ibo: base.ibo, ivbo, count: base.count, baseTris: base.triCount,
+      maxInstances: n, qScale: base.qScale, qOffset: base.qOffset, bounds: base.bounds
+    };
+  }
+
+  function updateCarInstances(gl, mesh, data, count) {
+    if (!mesh || !mesh.ivbo) return;
+    const n = Math.min(count | 0, mesh.maxInstances);
+    if (n <= 0) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.ivbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * 20);
+  }
+
+  // Attribute-less billboard quad (6 vertices generated in the vertex shader from gl_VertexID).
+  // Only the per-instance stream at locations 5..7 exists; used by far-tree impostors.
+  function buildBillboardInstanced(gl, maxInstances) {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const n = Math.max(1, maxInstances | 0);
+    const ivbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, ivbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(n * 12), gl.DYNAMIC_DRAW);
+    const is = 48;
+    gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, is, 0); gl.vertexAttribDivisor(5, 1);
+    gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, is, 16); gl.vertexAttribDivisor(6, 1);
+    gl.enableVertexAttribArray(7); gl.vertexAttribPointer(7, 4, gl.FLOAT, false, is, 32); gl.vertexAttribDivisor(7, 1);
+    gl.bindVertexArray(null);
+    return { vao, ivbo, maxInstances: n, instances: 0, dynamic: true, billboard: true };
   }
 
   global.GL = {
     compileShader, createProgram, srgbToLin, col, shade, rotVec, norm3, cross3, sub3, add3, mul3,
-    MeshBuilder, createRawMesh, buildInstanced, VERTEX_STRIDE
+    MeshBuilder, createRawMesh, buildInstanced, updateInstances, buildCarInstanced, updateCarInstances,
+    buildBillboardInstanced, VERTEX_STRIDE, QSTRIDE
   };
 })(window);

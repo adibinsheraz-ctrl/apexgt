@@ -25,7 +25,6 @@
     [5200, 845], [6200, 790], [7000, 720], [7800, 640], [8400, 545], [8800, 420]
   ];
   // slightly snappier mid-range for more responsive drifts
-  const TORQUE_SHIFT = 20;
   function torqueAt(rpm) {
     if (rpm <= TORQUE[0][0]) return TORQUE[0][1];
     for (let i = 1; i < TORQUE.length; i++) {

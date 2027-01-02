@@ -4,7 +4,6 @@
   const { clamp, lerp, smoothstep, damp, angleDiff, M4 } = global.MathX;
   const { col, createProgram } = global.GL;
   const RP = global.RProps;
-  const TAU = Math.PI * 2;
 
   const LIVERIES = [
     { a: '#c4121c', b: '#f4f1e8', c: '#e8b64c' },
@@ -28,6 +27,41 @@
   const IDENT = M4.identity();
   const SKID_SEGS = 640;
   const MAX_CARS = 8;
+  // Perf-level LOD budgets (adaptive quality): tree stream fraction, impostor fraction / max distance
+  const TREE_FRAC = [1, 0.62, 0.4, 0.22];
+  const IMP_FRAC = [1, 1, 0.8, 0.55];
+  const IMP_DIST = [1e9, 1e9, 1000, 720];
+
+  // ---- CPU frustum culling (6 planes as vec4 inside a 24-float array, Gribb-Hartmann) ----
+  function extractFrustum(m, out) {
+    const r0x = m[0], r0y = m[4], r0z = m[8], r0w = m[12];
+    const r1x = m[1], r1y = m[5], r1z = m[9], r1w = m[13];
+    const r2x = m[2], r2y = m[6], r2z = m[10], r2w = m[14];
+    const r3x = m[3], r3y = m[7], r3z = m[11], r3w = m[15];
+    for (let i = 0; i < 6; i++) {
+      const sx = (i & 1) ? -1 : 1, g = i >> 1;
+      const rx = g === 0 ? r0x : (g === 1 ? r1x : r2x);
+      const ry = g === 0 ? r0y : (g === 1 ? r1y : r2y);
+      const rz = g === 0 ? r0z : (g === 1 ? r1z : r2z);
+      const rw = g === 0 ? r0w : (g === 1 ? r1w : r2w);
+      const a = r3x + sx * rx, b = r3y + sx * ry, c = r3z + sx * rz, d = r3w + sx * rw;
+      const l = 1 / (Math.sqrt(a * a + b * b + c * c) || 1), o = i * 4;
+      out[o] = a * l; out[o + 1] = b * l; out[o + 2] = c * l; out[o + 3] = d * l;
+    }
+  }
+  function aabbInFrustum(f, min, max) {
+    for (let i = 0; i < 24; i += 4) {
+      const a = f[i], b = f[i + 1], c = f[i + 2], d = f[i + 3];
+      if (a * (a >= 0 ? max[0] : min[0]) + b * (b >= 0 ? max[1] : min[1]) + c * (c >= 0 ? max[2] : min[2]) + d < 0) return false;
+    }
+    return true;
+  }
+  function sphereInFrustum(f, x, y, z, r) {
+    for (let i = 0; i < 24; i += 4) {
+      if (f[i] * x + f[i + 1] * y + f[i + 2] * z + f[i + 3] < -r) return false;
+    }
+    return true;
+  }
 
   function createFxMesh(gl, maxVerts) {
     const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
@@ -93,6 +127,33 @@
       this.world = RP.buildWorld(gl, track);
       this.carMeshes = [0, 1, 2, 3].map(id => global.RCar.buildCarMeshes(gl, id));
       this.car = this.carMeshes[0];
+
+      // ---- GPU instancing: per-car-model batches (loc 9..13), far-tree billboard impostors ----
+      for (const cm of this.carMeshes) this._buildCarBatches(cm);
+      const impCount = Math.max(1, (this.world.impostors.length / 12) | 0);
+      this.impostorMesh = global.GL.buildBillboardInstanced(gl, impCount);
+      this._impBuf = new Float32Array(impCount * 12);
+      this._treeBuf = new Float32Array(4096 * 12);
+      this._carBuf = new Float32Array(MAX_CARS * 20);
+      this._wheelBuf = new Float32Array(MAX_CARS * 4 * 20);
+      this._carGroups = [[], [], [], []];
+      this._wheelBufF = new Float32Array(MAX_CARS * 2 * 20);
+      this._wheelBufR = new Float32Array(MAX_CARS * 2 * 20);
+      this._buildOccluders();
+      // culling scratch: 6 frustum planes (4 floats each) per pass
+      this._frustum = new Float32Array(24); this._reflFrustum = new Float32Array(24); this._lightFrustum = new Float32Array(24);
+      this.camDir = [0, 0, 1]; this.reflCamDir = [0, 0, 1];
+      // occlusion-culling scratch (reused hull pool, 2D convex hulls in NDC + view-depth range)
+      this._hullPool = []; this._hullCount = 0; this._hullN = 0;
+      this._hullProj = new Float32Array(16); this._hullIdx = new Int8Array(8); this._hullPts = new Float32Array(20);
+      this._occPX = new Float32Array(8); this._occPY = new Float32Array(8);
+      this._treeFrac = 1; this._impFrac = 1; this._impMaxDist = 1e9;
+      this._effCache = null; this._perfWarm = 2.5;
+      this.frameStats = {
+        culled: 0, occluded: 0, instCulled: 0, chunks: 0, chunksDrawn: 0, culledLight: 0,
+        shadowDraws: 0, shadowTris: 0, impostors: 0, impostorsDrawn: 0, impostorsCulled: 0,
+        treesDrawn: 0, treesCulled: 0, occluders: 0
+      };
 
       this.scene = null; this.bloom = [];
       this.shadow = { fbo: null, tex: null, size: 0 };
@@ -165,15 +226,30 @@
     }
 
     _effQuality() {
-      const q = this.q;
-      if (!this.isMobile) return q;
-      if (q.key === 'high') {
-        return { key: q.key, label: q.label, ssaa: 1.0, maxW: 1280, dprMax: 1.05, shadow: 1024, particles: 0.5, aniso: 2, bloomLevels: 4, fx: 0.55, refl: 1, reflScale: 0.25, godray: 1, raysSteps: 10 };
+      const lv = this._perfLevel;
+      const key = (this.q ? this.q.key : '') + '|' + lv + '|' + (this.isMobile ? 1 : 0);
+      if (this._effCache && this._effCache.key === key) return this._effCache.q;
+      let q = this.q;
+      if (this.isMobile) {
+        if (q.key === 'high') {
+          q = { key: q.key, label: q.label, ssaa: 1.0, maxW: 1280, dprMax: 1.05, shadow: 1024, particles: 0.5, aniso: 2, bloomLevels: 4, fx: 0.55, refl: 1, reflScale: 0.25, godray: 1, raysSteps: 10 };
+        } else if (q.key === 'ultra') {
+          q = { key: q.key, label: q.label, ssaa: 1.0, maxW: 1600, dprMax: 1.25, shadow: 1536, particles: 0.7, aniso: 4, bloomLevels: 5, fx: 0.75, refl: 1, reflScale: 0.32, godray: 1, raysSteps: 14 };
+        } else {
+          q = { key: q.key, label: q.label, ssaa: 1.2, maxW: 2560, dprMax: 1.5, shadow: 2048, particles: 0.85, aniso: 8, bloomLevels: 5, fx: 0.85, refl: 1, reflScale: 0.42, godray: 1, raysSteps: 20 };
+        }
       }
-      if (q.key === 'ultra') {
-        return { key: q.key, label: q.label, ssaa: 1.0, maxW: 1600, dprMax: 1.25, shadow: 1536, particles: 0.7, aniso: 4, bloomLevels: 5, fx: 0.75, refl: 1, reflScale: 0.32, godray: 1, raysSteps: 14 };
+      // Adaptive performance tiers for ANY device (integrated GPUs / low-end desktops included):
+      // progressively reduce internal render resolution, shadow resolution, bloom chain, particle
+      // budget, reflection scale and god-ray steps while the selected quality preset stays untouched.
+      if (lv) {
+        const base = q;
+        if (lv === 1) q = Object.assign({}, base, { ssaa: Math.min(base.ssaa, 1.0), maxW: Math.min(base.maxW, 1280), dprMax: Math.min(base.dprMax, 1.0), shadow: Math.min(base.shadow, 1024), particles: base.particles * 0.72, aniso: Math.min(base.aniso, 2), bloomLevels: Math.min(base.bloomLevels, 4), fx: base.fx * 0.75, reflScale: base.reflScale * 0.5, raysSteps: Math.min(base.raysSteps, 12) });
+        else if (lv === 2) q = Object.assign({}, base, { ssaa: Math.min(base.ssaa, 0.85), maxW: Math.min(base.maxW, 1024), dprMax: Math.min(base.dprMax, 1.0), shadow: Math.min(base.shadow, 1024), particles: base.particles * 0.5, aniso: 1, bloomLevels: Math.min(base.bloomLevels, 3), fx: base.fx * 0.55, reflScale: base.reflScale * 0.3, raysSteps: 8 });
+        else q = Object.assign({}, base, { ssaa: Math.min(base.ssaa, 0.72), maxW: Math.min(base.maxW, 896), dprMax: Math.min(base.dprMax, 1.0), shadow: Math.min(base.shadow, 512), particles: base.particles * 0.36, aniso: 1, bloomLevels: Math.min(base.bloomLevels, 2), fx: base.fx * 0.42, reflScale: base.reflScale * 0.2, raysSteps: 6 });
       }
-      return { key: q.key, label: q.label, ssaa: 1.2, maxW: 2560, dprMax: 1.5, shadow: 2048, particles: 0.85, aniso: 8, bloomLevels: 5, fx: 0.85, refl: 1, reflScale: 0.42, godray: 1, raysSteps: 20 };
+      this._effCache = { key, q };
+      return q;
     }
 
     setTheme(key) {
@@ -191,7 +267,7 @@
       if (key === this.qualityKey && this.scene) return;
       this.qualityKey = key;
       this.q = RP.QUALITY[key];
-      this._perfLevel = 0; this._perfAccT = 0; this._perfFrames = 0;
+      this._perfLevel = 0; this._perfAccT = 0; this._perfFrames = 0; this._perfWarm = 2.5;
       this.resizeIfNeeded(true);
     }
 
@@ -615,6 +691,10 @@
       M4.lookAtOut(this._mReflView, this._rEye, this._rTgt, this._rUp);
       M4.mulOut(this._mReflVP, this._mProj, this._mReflView);
       this.reflVP = this._mReflVP;
+      // view forward vectors (used by CPU occlusion culling for conservative depth ordering)
+      const ddx = tx - px, ddy = ty - py, ddz = tz - pz, dl = 1 / (Math.hypot(ddx, ddy, ddz) || 1);
+      this.camDir[0] = ddx * dl; this.camDir[1] = ddy * dl; this.camDir[2] = ddz * dl;
+      this.reflCamDir[0] = ddx * dl; this.reflCamDir[1] = -ddy * dl; this.reflCamDir[2] = ddz * dl;
     }
 
     _updateShadowVP(focus) {
@@ -747,10 +827,221 @@
       return fx ? fx.spinAnim : 0;
     }
 
+    // ------------------------------------------------------------------ batching / culling helpers
+    _setQ(pr, mesh) {
+      const u = pr.u;
+      if (u.uQScale) { const s = mesh.qScale; this.gl.uniform3f(u.uQScale, s[0], s[1], s[2]); }
+      if (u.uQOffset) { const o = mesh.qOffset; this.gl.uniform3f(u.uQOffset, o[0], o[1], o[2]); }
+    }
+
+    // Per car model: split parts into per-car paint (unique liveries) and GPU-instanced batches
+    // (one draw call per part across all cars of that model), plus instanced shadow casters.
+    _buildCarBatches(cm) {
+      const gl = this.gl, GL = global.GL;
+      cm.paintParts = []; cm.instParts = []; cm.wheelFInst = []; cm.wheelRInst = []; cm.shadowParts = [];
+      for (const part of cm.parts) {
+        if (part.matId === 0 || part.matId === 7) cm.paintParts.push(part);
+        else cm.instParts.push({ mesh: GL.buildCarInstanced(gl, part.mb, MAX_CARS), matId: part.matId });
+        cm.shadowParts.push({ mesh: GL.buildCarInstanced(gl, part.mb, MAX_CARS), matId: part.matId });
+      }
+      for (const part of cm.wheelF) cm.wheelFInst.push({ mesh: GL.buildCarInstanced(gl, part.mb, MAX_CARS * 2), matId: part.matId });
+      for (const part of cm.wheelR) cm.wheelRInst.push({ mesh: GL.buildCarInstanced(gl, part.mb, MAX_CARS * 2), matId: part.matId });
+    }
+
+    // Pre-compute the 8 world-space corners + AABB of every solid occluder (buildings, stands, pit bays)
+    _buildOccluders() {
+      const src = (this.world && this.world.occluders) || [];
+      this._occ = [];
+      for (const o of src) {
+        const c = o.c, ax = o.ax, az = o.az, h = o.h, pts = new Float32Array(24);
+        const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+        let k = 0;
+        for (let sx = -1; sx <= 1; sx += 2) for (let sy = -1; sy <= 1; sy += 2) for (let sz = -1; sz <= 1; sz += 2) {
+          const x = c[0] + ax[0] * h[0] * sx + az[0] * h[2] * sz;
+          const y = c[1] + h[1] * sy;
+          const z = c[2] + ax[2] * h[0] * sx + az[2] * h[2] * sz;
+          pts[k++] = x; pts[k++] = y; pts[k++] = z;
+          if (x < mn[0]) mn[0] = x; if (x > mx[0]) mx[0] = x;
+          if (y < mn[1]) mn[1] = y; if (y > mx[1]) mx[1] = y;
+          if (z < mn[2]) mn[2] = z; if (z > mx[2]) mx[2] = z;
+        }
+        this._occ.push({ pts, min: mn, max: mx });
+      }
+    }
+
+    _hullPush(k) {
+      const sc = this._hullProj, hp = this._hullPts;
+      const px = sc[k * 2], py = sc[k * 2 + 1];
+      let hn = this._hullN;
+      while (hn >= 2) {
+        const ax = hp[(hn - 2) * 2], ay = hp[(hn - 2) * 2 + 1], bx = hp[(hn - 1) * 2], by = hp[(hn - 1) * 2 + 1];
+        if ((bx - ax) * (py - ay) - (by - ay) * (px - ax) <= 0) hn--; else break;
+      }
+      hp[hn * 2] = px; hp[hn * 2 + 1] = py; this._hullN = hn + 1;
+    }
+
+    // Project in-frustum solid occluders into convex 2D hulls (NDC) with their view-depth extent.
+    _extractHulls(frustum, vp, camPos, camDir) {
+      const occ = this._occ, sc = this._hullProj, idx = this._hullIdx, hp = this._hullPts, pool = this._hullPool;
+      let nH = 0;
+      const cx0 = camPos[0], cy0 = camPos[1], cz0 = camPos[2], dx = camDir[0], dy = camDir[1], dz = camDir[2];
+      for (let oi = 0; oi < occ.length; oi++) {
+        const o = occ[oi];
+        if (!aabbInFrustum(frustum, o.min, o.max)) continue;
+        const P = o.pts;
+        let minD = Infinity, maxD = -Infinity, ok = true;
+        for (let k = 0; k < 8; k++) {
+          const x = P[k * 3], y = P[k * 3 + 1], z = P[k * 3 + 2];
+          const cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
+          if (cw <= 0.08) { ok = false; break; }
+          const inv = 1 / cw;
+          sc[k * 2] = (vp[0] * x + vp[4] * y + vp[8] * z + vp[12]) * inv;
+          sc[k * 2 + 1] = (vp[1] * x + vp[5] * y + vp[9] * z + vp[13]) * inv;
+          const d = (x - cx0) * dx + (y - cy0) * dy + (z - cz0) * dz;
+          if (d < minD) minD = d; if (d > maxD) maxD = d;
+        }
+        if (!ok || minD > 780 || maxD < 2.0) continue;
+        for (let k = 0; k < 8; k++) idx[k] = k;
+        for (let i = 1; i < 8; i++) {
+          const t = idx[i], tx = sc[t * 2], ty = sc[t * 2 + 1];
+          let j = i - 1;
+          while (j >= 0 && (sc[idx[j] * 2] > tx || (sc[idx[j] * 2] === tx && sc[idx[j] * 2 + 1] > ty))) { idx[j + 1] = idx[j]; j--; }
+          idx[j + 1] = t;
+        }
+        // Andrew's monotone chain -> CCW convex hull in hp
+        this._hullN = 0;
+        for (let k = 0; k < 8; k++) this._hullPush(idx[k]);
+        for (let k = 6; k >= 0; k--) this._hullPush(idx[k]);
+        const hn = this._hullN - 1; // last point duplicates the first
+        if (hn < 3) continue;
+        let cx = 0, cy = 0, bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity, area = 0;
+        for (let i = 0; i < hn; i++) {
+          const px = hp[i * 2], py = hp[i * 2 + 1];
+          cx += px; cy += py;
+          if (px < bx0) bx0 = px; if (px > bx1) bx1 = px; if (py < by0) by0 = py; if (py > by1) by1 = py;
+          const j = i + 1 === hn ? 0 : i + 1;
+          area += px * hp[j * 2 + 1] - hp[j * 2] * py;
+        }
+        if (area * 0.5 < 0.005) continue;
+        // inset the hull slightly toward its centroid so edge-peeking objects are never culled
+        cx /= hn; cy /= hn;
+        const h = pool[nH] || (pool[nH] = { pts: new Float32Array(32), n: 0, maxD: 0, bx0: 0, by0: 0, bx1: 0, by1: 0 });
+        bx0 = Infinity; by0 = Infinity; bx1 = -Infinity; by1 = -Infinity;
+        for (let i = 0; i < hn; i++) {
+          const px = cx + (hp[i * 2] - cx) * 0.92, py = cy + (hp[i * 2 + 1] - cy) * 0.92;
+          h.pts[i * 2] = px; h.pts[i * 2 + 1] = py;
+          if (px < bx0) bx0 = px; if (px > bx1) bx1 = px; if (py < by0) by0 = py; if (py > by1) by1 = py;
+        }
+        h.n = hn; h.maxD = maxD - 0.5; h.bx0 = bx0; h.by0 = by0; h.bx1 = bx1; h.by1 = by1;
+        nH++;
+      }
+      this._hullCount = nH;
+    }
+
+    // Conservative AABB occlusion test: all 8 projected corners inside one insetted hull AND the
+    // box's nearest view depth beyond the occluder's farthest corner depth.
+    _aabbOccluded(min, max, vp, camPos, camDir) {
+      const nH = this._hullCount, pool = this._hullPool;
+      if (!nH) return false;
+      const px = this._occPX, py = this._occPY;
+      const cx0 = camPos[0], cy0 = camPos[1], cz0 = camPos[2], dx = camDir[0], dy = camDir[1], dz = camDir[2];
+      let tMinD = Infinity;
+      for (let k = 0; k < 8; k++) {
+        const x = (k & 1) ? max[0] : min[0], y = (k & 2) ? max[1] : min[1], z = (k & 4) ? max[2] : min[2];
+        const cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
+        if (cw <= 0.05) return false;
+        const inv = 1 / cw;
+        px[k] = (vp[0] * x + vp[4] * y + vp[8] * z + vp[12]) * inv;
+        py[k] = (vp[1] * x + vp[5] * y + vp[9] * z + vp[13]) * inv;
+        const d = (x - cx0) * dx + (y - cy0) * dy + (z - cz0) * dz;
+        if (d < tMinD) tMinD = d;
+      }
+      for (let hi = 0; hi < nH; hi++) {
+        const h = pool[hi];
+        if (tMinD <= h.maxD) continue;
+        const hp = h.pts, hn = h.n;
+        let covered = true;
+        for (let k = 0; k < 8 && covered; k++) {
+          const x = px[k], y = py[k];
+          if (x < h.bx0 || x > h.bx1 || y < h.by0 || y > h.by1) { covered = false; break; }
+          for (let i = 0; i < hn; i++) {
+            const j = i + 1 === hn ? 0 : i + 1;
+            const ax = hp[i * 2], ay = hp[i * 2 + 1], bx = hp[j * 2], by = hp[j * 2 + 1];
+            if ((bx - ax) * (y - ay) - (by - ay) * (x - ax) < 0) { covered = false; break; }
+          }
+        }
+        if (covered) return true;
+      }
+      return false;
+    }
+
+    // Dynamic tree instancing: refill each tree group's instance buffer with only the instances
+    // visible to the main camera (shuffled order + perf-level fraction thins them uniformly).
+    _streamTrees(frustum) {
+      const gl = this.gl, GL = global.GL, groups = this.world.instanced, buf = this._treeBuf;
+      if (!groups || !groups.length) return;
+      const frac = this._treeFrac, fs = this.frameStats;
+      for (const g of groups) {
+        if (!g.dynamicTree) continue;
+        const data = g.data, order = g.order, total = g.count;
+        const cap = Math.max(1, Math.round(total * frac));
+        let live = 0;
+        for (let oi = 0; oi < total && live < cap; oi++) {
+          const s = order[oi] * 12;
+          const x = data[s], y = data[s + 1], z = data[s + 2];
+          const sy = data[s + 5], sx = data[s + 4], sz = data[s + 6];
+          const r = Math.max(sx, sz, sy * 0.6) + 0.4;
+          if (!sphereInFrustum(frustum, x, y + sy * 0.5, z, r)) continue;
+          const o = live * 12;
+          for (let k = 0; k < 12; k++) buf[o + k] = data[s + k];
+          live++;
+        }
+        g.mesh.instances = live;
+        if (live > 0) GL.updateInstances(gl, g.mesh, buf, live);
+        fs.treesDrawn += live; fs.treesCulled += total - live;
+      }
+    }
+
+    // Far-tree billboard impostors: frustum + distance culling into the shared billboard stream.
+    _drawImpostors(vp, camPos, atmo, frustum, countStats) {
+      const src = this.world.impostors, total = (src.length / 12) | 0;
+      if (!total) return;
+      const gl = this.gl, pr = this.p.impostor, buf = this._impBuf, fs = this.frameStats, stats = this.stats;
+      const maxD = this._impMaxDist, maxD2 = maxD * maxD, frac = this._impFrac;
+      const thr = Math.round(frac * 256), cx = camPos[0], cz = camPos[2];
+      const cap = frac < 1 ? Math.max(1, Math.round(total * frac)) : total;
+      let n = 0;
+      for (let i = 0; i < total && n < cap; i++) {
+        if (thr < 256 && ((Math.imul(i, 2654435761) >>> 16) & 255) >= thr) continue;
+        const o = i * 12;
+        const x = src[o], h = src[o + 1], z = src[o + 2], sx = src[o + 4], sy = src[o + 5], kind = src[o + 6];
+        const ddx = x - cx, ddz = z - cz;
+        if (ddx * ddx + ddz * ddz > maxD2) continue;
+        const hm = kind < 0.5 ? 1.16 : (kind < 1.5 ? 1.06 : 1.0);
+        const r = Math.max(sx, sy * 0.55) + 0.5;
+        if (!sphereInFrustum(frustum, x, h + sy * hm * 0.5, z, r)) continue;
+        const b = n * 12;
+        for (let k = 0; k < 12; k++) buf[b + k] = src[o + k];
+        n++;
+      }
+      fs.impostors = total; fs.impostorsDrawn += n; fs.impostorsCulled += total - n;
+      if (!n) return;
+      gl.useProgram(pr.prog);
+      this._setU(pr, atmo);
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, vp);
+      if (pr.u.uCamPos) gl.uniform3f(pr.u.uCamPos, camPos[0], camPos[1], camPos[2]);
+      global.GL.updateInstances(gl, this.impostorMesh, buf, n);
+      gl.bindVertexArray(this.impostorMesh.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, n);
+      if (countStats) { stats.draws++; stats.tris += n * 2; }
+    }
+
     // ------------------------------------------------------------------ passes
     _drawShadow(cars, focus) {
-      const gl = this.gl, p = this.p.shadow;
+      const gl = this.gl, p = this.p.shadow, fs = this.frameStats, W = this.world;
       this._updateShadowVP(focus);
+      extractFrustum(this.lightVP, this._lightFrustum);
+      const lf = this._lightFrustum;
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadow.fbo);
       gl.viewport(0, 0, this.shadow.size, this.shadow.size);
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
@@ -759,46 +1050,84 @@
       gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.4, 3.0);
       gl.useProgram(p.prog);
       this._setU(p, { uLightVP: this.lightVP, uModel: IDENT });
-      gl.bindVertexArray(this.world.world.vao);
-      gl.drawElements(gl.TRIANGLES, this.world.world.count, gl.UNSIGNED_INT, 0);
-      this.stats.draws = 1; this.stats.tris = this.world.world.triCount;
-      // instanced casters (trees, crowd, tyres)
+      // static world chunks, frustum-culled against the sun's orthographic frustum
+      for (const c of W.chunks) {
+        if (!aabbInFrustum(lf, c.min, c.max)) { fs.culledLight++; continue; }
+        const mesh = c.mesh;
+        this._setQ(p, mesh);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+        fs.shadowDraws++; fs.shadowTris += mesh.triCount;
+      }
+      // instanced casters (crowd, tyres, near trees streamed for the main camera)
       const pi = this.p.shadowInst;
       gl.useProgram(pi.prog);
       this._setU(pi, { uLightVP: this.lightVP });
-      for (const g of this.world.instanced) {
-        gl.bindVertexArray(g.mesh.vao);
-        gl.drawElementsInstanced(gl.TRIANGLES, g.mesh.count, gl.UNSIGNED_INT, 0, g.mesh.instances);
-        this.stats.draws++; this.stats.tris += g.mesh.triCount;
+      for (const g of W.instanced) {
+        const m = g.mesh;
+        if (!m.instances) continue;
+        if (!g.dynamicTree && g.bounds && !aabbInFrustum(lf, g.bounds.min, g.bounds.max)) { fs.culledLight++; continue; }
+        this._setQ(pi, m);
+        gl.bindVertexArray(m.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, m.instances);
+        fs.shadowDraws++; fs.shadowTris += m.baseTris * m.instances;
       }
-      gl.useProgram(p.prog);
-      gl.uniformMatrix4fv(p.u.uLightVP, false, this.lightVP);
-      const maxDist2 = (this.theme.shadowRange + 8) * (this.theme.shadowRange + 8);
-      for (const car of cars) {
-        const dx = car.x - focus[0], dz = car.z - focus[2];
-        if (dx * dx + dz * dz > maxDist2) continue;
-        const cm = this.carMeshes[car.carModel | 0] || this.car;
-        gl.uniformMatrix4fv(p.u.uModel, false, this._carBase(car));
-        for (const part of cm.parts) {
-          gl.bindVertexArray(part.mesh.vao);
-          gl.drawElements(gl.TRIANGLES, part.mesh.count, gl.UNSIGNED_INT, 0);
-          this.stats.draws++;
-        }
-      }
+      // cars: instanced per car-model part
+      this._drawCarShadows(cars, focus);
       gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.colorMask(true, true, true, true);
       gl.disable(gl.DEPTH_TEST);
       gl.bindVertexArray(null);
     }
 
+    _drawCarShadows(cars, focus) {
+      const gl = this.gl, pr = this.p.shadowCar, fs = this.frameStats, GL = global.GL;
+      const groups = this._carGroups;
+      for (let i = 0; i < 4; i++) groups[i].length = 0;
+      const maxDist2 = (this.theme.shadowRange + 10) * (this.theme.shadowRange + 10);
+      let any = false;
+      for (const car of cars) {
+        const dx = car.x - focus[0], dz = car.z - focus[2];
+        if (dx * dx + dz * dz > maxDist2) continue;
+        groups[((car.carModel | 0) & 3)].push(car); any = true;
+      }
+      if (!any) return;
+      gl.useProgram(pr.prog);
+      this._setU(pr, { uLightVP: this.lightVP });
+      const buf = this._carBuf;
+      for (let m = 0; m < 4; m++) {
+        const list = groups[m]; if (!list.length) continue;
+        const cm = this.carMeshes[m], n = list.length;
+        for (let i = 0; i < n; i++) {
+          const base = this._carBase(list[i]), o = i * 20;
+          for (let k = 0; k < 16; k++) buf[o + k] = base[k];
+          buf[o + 16] = 0; buf[o + 17] = 0; buf[o + 18] = 0; buf[o + 19] = 0;
+        }
+        for (const sp of cm.shadowParts) {
+          GL.updateCarInstances(gl, sp.mesh, buf, n);
+          this._setQ(pr, sp.mesh);
+          gl.bindVertexArray(sp.mesh.vao);
+          gl.drawElementsInstanced(gl.TRIANGLES, sp.mesh.count, gl.UNSIGNED_INT, 0, n);
+          fs.shadowDraws++; fs.shadowTris += sp.mesh.baseTris * n;
+        }
+      }
+      gl.bindVertexArray(null);
+    }
+
     _drawScene(state, cars) {
-      const gl = this.gl, th = this.theme, p = this.p;
+      const gl = this.gl, th = this.theme, p = this.p, W = this.world, fs = this.frameStats, stats = this.stats;
+      const vp = this.viewProj, fr = this._frustum, camPos = this.camPos, camDir = this.camDir;
+      stats.draws = 0; stats.tris = 0;
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene.fbo);
       gl.viewport(0, 0, this.sceneW, this.sceneH);
       const fc = this.fogColor;
       gl.clearColor(Math.min(1, fc[0]), Math.min(1, fc[1]), Math.min(1, fc[2]), 1);
       gl.depthMask(true);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      // CPU occlusion culling: project solid structures (buildings, stands, pit bays) to 2D hulls
+      this._extractHulls(fr, vp, camPos, camDir);
+      fs.occluders = this._hullCount;
 
       // textures: unit 0 atlas / white, unit 1 shadow map, unit 2 planar reflection, unit 3 PBR array
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlas);
@@ -813,7 +1142,7 @@
       gl.useProgram(pr.prog);
       this._setU(pr, atmo);
       this._setU(pr, {
-        uInvViewProj: M4.invertOut(this._mInvVP, this.viewProj), uTime: this.time,
+        uInvViewProj: M4.invertOut(this._mInvVP, vp), uTime: this.time,
         uCloudLit: th.cloudLit, uCloudDark: th.cloudDark, uCloudCover: th.cloudCover, uCloudScale: th.cloudScale,
         uCloudSpeed: th.cloudSpeed, uStars: th.stars, uSunDisc: th.sunDisc
       });
@@ -821,40 +1150,49 @@
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
 
-      // ---- terrain (PBR grass / soil detail) ----
+      // ---- terrain chunks (PBR grass / soil detail) — frustum + occlusion culled ----
       pr = p.terrain; gl.useProgram(pr.prog);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.white);
       this._setU(pr, atmo); this._setU(pr, shU); this._setU(pr, lampU);
-      gl.uniformMatrix4fv(pr.u.uViewProj, false, this.viewProj);
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, vp);
       gl.uniform1f(pr.u.uTime, this.time);
       gl.uniform1i(pr.u.uPbr, TU_PBR);
-      gl.bindVertexArray(this.world.terrain.vao);
-      gl.drawElements(gl.TRIANGLES, this.world.terrain.count, gl.UNSIGNED_INT, 0);
-      this.stats.draws++; this.stats.tris += this.world.terrain.triCount;
+      for (const tc of W.terrainChunks) {
+        fs.chunks++;
+        if (!aabbInFrustum(fr, tc.min, tc.max)) { fs.chunksCulled++; continue; }
+        if (this._aabbOccluded(tc.min, tc.max, vp, camPos, camDir)) { fs.occluded++; continue; }
+        const mesh = tc.mesh;
+        this._setQ(pr, mesh);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+        stats.draws++; stats.tris += mesh.triCount; fs.chunksDrawn++;
+      }
 
       // ---- ocean ----
       pr = p.ocean; gl.useProgram(pr.prog);
       this._setU(pr, atmo);
-      gl.uniformMatrix4fv(pr.u.uViewProj, false, this.viewProj);
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, vp);
       gl.uniform1f(pr.u.uTime, this.time);
-      gl.bindVertexArray(this.world.ocean.vao);
-      gl.drawElements(gl.TRIANGLES, this.world.ocean.count, gl.UNSIGNED_INT, 0);
-      this.stats.draws++;
+      this._setQ(pr, W.ocean);
+      gl.bindVertexArray(W.ocean.vao);
+      gl.drawElements(gl.TRIANGLES, W.ocean.count, gl.UNSIGNED_INT, 0);
+      stats.draws++; stats.tris += W.ocean.triCount;
 
       // ---- mountains ----
       pr = p.mountain; gl.useProgram(pr.prog);
       this._setU(pr, atmo);
-      gl.uniformMatrix4fv(pr.u.uViewProj, false, this.viewProj);
-      gl.bindVertexArray(this.world.mountains.vao);
-      gl.drawElements(gl.TRIANGLES, this.world.mountains.count, gl.UNSIGNED_INT, 0);
-      this.stats.draws++; this.stats.tris += this.world.mountains.triCount;
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, vp);
+      this._setQ(pr, W.mountains);
+      gl.bindVertexArray(W.mountains.vao);
+      gl.drawElements(gl.TRIANGLES, W.mountains.count, gl.UNSIGNED_INT, 0);
+      stats.draws++; stats.tris += W.mountains.triCount;
 
-      // ---- world program: road (PBR + planar reflection), runoff, props (PBR concrete), start pods ----
+      // ---- world program: road (PBR + planar reflection), runoff, chunks, start pods ----
       pr = p.world; gl.useProgram(pr.prog);
       const reflOn = (this.q.refl && this.refl.fbo && this._perfLevel < 2) ? 1 : 0;
       this._setU(pr, atmo); this._setU(pr, shU); this._setU(pr, lampU);
       this._setU(pr, {
-        uViewProj: this.viewProj, uBaseColor: [1, 1, 1], uMetallicBias: 0, uRoughnessBias: 0,
+        uViewProj: vp, uBaseColor: [1, 1, 1], uMetallicBias: 0, uRoughnessBias: 0,
         uAtlas: TU_ATLAS, uTime: this.time, uNightLights: th.nightLights, uTrackLength: this.track.length,
         uPbr: TU_PBR, uRefl: TU_REFL, uReflVP: this.reflVP, uReflOn: reflOn,
         uWetness: th.wetness !== undefined ? th.wetness : 0.5,
@@ -862,32 +1200,46 @@
       });
       gl.uniform1i(pr.u.uMode, 1);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.white);
-      gl.bindVertexArray(this.world.road.vao);
-      gl.drawElements(gl.TRIANGLES, this.world.road.count, gl.UNSIGNED_INT, 0);
-      this.stats.draws++; this.stats.tris += this.world.road.triCount;
+      this._setQ(pr, W.road);
+      gl.bindVertexArray(W.road.vao);
+      gl.drawElements(gl.TRIANGLES, W.road.count, gl.UNSIGNED_INT, 0);
+      stats.draws++; stats.tris += W.road.triCount;
 
       gl.uniform1i(pr.u.uMode, 2);
-      gl.bindVertexArray(this.world.runoff.vao);
-      gl.drawElements(gl.TRIANGLES, this.world.runoff.count, gl.UNSIGNED_INT, 0);
-      this.stats.draws++; this.stats.tris += this.world.runoff.triCount;
+      this._setQ(pr, W.runoff);
+      gl.bindVertexArray(W.runoff.vao);
+      gl.drawElements(gl.TRIANGLES, W.runoff.count, gl.UNSIGNED_INT, 0);
+      stats.draws++; stats.tris += W.runoff.triCount;
 
+      // static prop chunks: 128 m cells, CPU frustum + occlusion culled (one batched draw per visible cell)
       gl.uniform1i(pr.u.uMode, 0);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlas);
-      gl.bindVertexArray(this.world.world.vao);
-      gl.drawElements(gl.TRIANGLES, this.world.world.count, gl.UNSIGNED_INT, 0);
-      this.stats.draws++; this.stats.tris += this.world.world.triCount;
-
-      if (this.podMesh) {
-        gl.bindVertexArray(this.podMesh.vao);
-        gl.drawElements(gl.TRIANGLES, this.podMesh.count, gl.UNSIGNED_INT, 0);
-        this.stats.draws++;
+      for (const c of W.chunks) {
+        fs.chunks++;
+        if (!aabbInFrustum(fr, c.min, c.max)) { fs.chunksCulled++; fs.culled++; continue; }
+        if (this._aabbOccluded(c.min, c.max, vp, camPos, camDir)) { fs.occluded++; continue; }
+        const mesh = c.mesh;
+        this._setQ(pr, mesh);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+        stats.draws++; stats.tris += mesh.triCount; fs.chunksDrawn++;
       }
 
-      // ---- instanced props: trees, shrubs, crowd, tyre walls ----
-      this._drawInstanced(this.viewProj, atmo, th, true);
+      if (this.podMesh) {
+        this._setQ(pr, this.podMesh);
+        gl.bindVertexArray(this.podMesh.vao);
+        gl.drawElements(gl.TRIANGLES, this.podMesh.count, gl.UNSIGNED_INT, 0);
+        stats.draws++; stats.tris += this.podMesh.triCount;
+      }
 
-      // ---- cars ----
-      this._drawCars(cars, atmo, shU);
+      // ---- instanced props: near trees, shrubs, crowd, tyre walls (per-group bounds culled) ----
+      this._drawInstanced(vp, atmo, th, true, fr, camPos, camDir, vp);
+
+      // ---- far-tree billboard impostors (single instanced draw call) ----
+      this._drawImpostors(vp, camPos, atmo, fr, true);
+
+      // ---- cars (instanced per model + per-car paint) ----
+      this._drawCars(cars, atmo, shU, vp, false);
 
       // ---- volumetric headlamp beams (twilight) ----
       this._drawBeams();
@@ -899,8 +1251,8 @@
       gl.bindVertexArray(null);
     }
 
-    _drawInstanced(vp, atmo, th, countStats) {
-      const gl = this.gl, pr = this.p.inst, groups = this.world.instanced;
+    _drawInstanced(vp, atmo, th, countStats, frustum, camPos, camDir, vpOccl) {
+      const gl = this.gl, pr = this.p.inst, groups = this.world.instanced, fs = this.frameStats, stats = this.stats;
       if (!groups || !groups.length) return;
       gl.useProgram(pr.prog);
       this._setU(pr, atmo); this._setU(pr, this._shadowU());
@@ -910,15 +1262,22 @@
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.white);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.shadow.tex);
       for (const g of groups) {
-        gl.bindVertexArray(g.mesh.vao);
-        gl.drawElementsInstanced(gl.TRIANGLES, g.mesh.count, gl.UNSIGNED_INT, 0, g.mesh.instances);
-        if (countStats) { this.stats.draws++; this.stats.tris += g.mesh.triCount; }
+        const m = g.mesh;
+        if (!m.instances) continue;
+        if (!g.dynamicTree && g.bounds) {
+          if (frustum && !aabbInFrustum(frustum, g.bounds.min, g.bounds.max)) { if (countStats) { fs.instCulled++; fs.culled++; } continue; }
+          if (vpOccl && this._aabbOccluded(g.bounds.min, g.bounds.max, vpOccl, camPos, camDir)) { if (countStats) fs.occluded++; continue; }
+        }
+        this._setQ(pr, m);
+        gl.bindVertexArray(m.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, m.instances);
+        if (countStats) { stats.draws++; stats.tris += m.baseTris * m.instances; }
       }
     }
 
     // Planar reflection pass: render sky, mountains, props, instanced props and cars from the camera mirrored about y = 0
     _drawReflection(state, cars) {
-      const gl = this.gl, th = this.theme, p = this.p, rf = this.refl;
+      const gl = this.gl, th = this.theme, p = this.p, rf = this.refl, W = this.world;
       if (!this.q.refl || !rf || !rf.fbo || this._perfLevel >= 2) return;
       gl.bindFramebuffer(gl.FRAMEBUFFER, rf.fbo);
       gl.viewport(0, 0, rf.w, rf.h);
@@ -931,8 +1290,11 @@
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.white);
       gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.pbr.tex);
       const reflAtmo = this._atmoU();
-      reflAtmo.uCamPos = this.reflCamPos;
+      const rcam = this.reflCamPos, rvp = this.reflVP, rdir = this.reflCamDir, fr = this._reflFrustum;
+      reflAtmo.uCamPos = rcam;
       const shU = this._shadowU();
+      extractFrustum(rvp, fr);
+      this._extractHulls(fr, rvp, rcam, rdir);
 
       // reflected sky
       gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
@@ -940,7 +1302,7 @@
       gl.useProgram(pr.prog);
       this._setU(pr, reflAtmo);
       this._setU(pr, {
-        uInvViewProj: M4.invertOut(this._mReflInvVP, this.reflVP), uTime: this.time,
+        uInvViewProj: M4.invertOut(this._mReflInvVP, rvp), uTime: this.time,
         uCloudLit: th.cloudLit, uCloudDark: th.cloudDark, uCloudCover: th.cloudCover, uCloudScale: th.cloudScale,
         uCloudSpeed: th.cloudSpeed, uStars: th.stars, uSunDisc: th.sunDisc
       });
@@ -951,94 +1313,180 @@
       // mountains across the bay
       pr = p.mountain; gl.useProgram(pr.prog);
       this._setU(pr, reflAtmo);
-      gl.uniformMatrix4fv(pr.u.uViewProj, false, this.reflVP);
-      gl.bindVertexArray(this.world.mountains.vao);
-      gl.drawElements(gl.TRIANGLES, this.world.mountains.count, gl.UNSIGNED_INT, 0);
+      gl.uniformMatrix4fv(pr.u.uViewProj, false, rvp);
+      this._setQ(pr, W.mountains);
+      gl.bindVertexArray(W.mountains.vao);
+      gl.drawElements(gl.TRIANGLES, W.mountains.count, gl.UNSIGNED_INT, 0);
 
-      // static props (stands, pit building, gantry, boards, barriers)
+      // static prop chunks (stands, pit building, gantry, boards, barriers) — frustum + occlusion culled
       pr = p.world; gl.useProgram(pr.prog);
       this._setU(pr, reflAtmo); this._setU(pr, shU);
       this._setU(pr, {
-        uViewProj: this.reflVP, uBaseColor: [1, 1, 1], uMetallicBias: 0, uRoughnessBias: 0,
+        uViewProj: rvp, uBaseColor: [1, 1, 1], uMetallicBias: 0, uRoughnessBias: 0,
         uAtlas: TU_ATLAS, uPbr: TU_PBR, uTime: this.time, uNightLights: th.nightLights, uTrackLength: this.track.length,
         uRefl: TU_REFL, uReflVP: IDENT, uReflOn: 0, uWetness: 0, uReflStrength: 0
       });
       gl.uniform1i(pr.u.uMode, 0);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlas);
-      gl.bindVertexArray(this.world.world.vao);
-      gl.drawElements(gl.TRIANGLES, this.world.world.count, gl.UNSIGNED_INT, 0);
+      for (const c of W.chunks) {
+        if (!aabbInFrustum(fr, c.min, c.max)) continue;
+        if (this._aabbOccluded(c.min, c.max, rvp, rcam, rdir)) continue;
+        const mesh = c.mesh;
+        this._setQ(pr, mesh);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+      }
       if (this.podMesh) {
+        this._setQ(pr, this.podMesh);
         gl.bindVertexArray(this.podMesh.vao);
         gl.drawElements(gl.TRIANGLES, this.podMesh.count, gl.UNSIGNED_INT, 0);
       }
 
-      // instanced props (trees, crowd, tyres) — skip on mobile in the blurry road reflection pass
-      if (!this.isMobile) this._drawInstanced(this.reflVP, reflAtmo, th, false);
+      // instanced props (near trees, crowd, tyres) + impostors — skipped on mobile in the blurry road reflection
+      if (!this.isMobile) {
+        this._drawInstanced(rvp, reflAtmo, th, false, fr, rcam, rdir, rvp);
+        this._drawImpostors(rvp, rcam, reflAtmo, fr, false);
+      }
 
       // cars: bodywork only (wheels stay out of the reflection to keep the pass light)
-      this._drawCars(cars, reflAtmo, shU, this.reflVP, true);
+      this._drawCars(cars, reflAtmo, shU, rvp, true);
 
       gl.bindVertexArray(null);
     }
 
     _drawCars(cars, atmo, shU, vp, bodyOnly) {
-      const gl = this.gl, p = this.p.car, th = this.theme;
-      const count = !bodyOnly;
-      gl.useProgram(p.prog);
-      this._setU(p, atmo); this._setU(p, shU);
-      gl.uniformMatrix4fv(p.u.uViewProj, false, vp || this.viewProj);
-      gl.uniform1i(p.u.uShadowMap, TU_SHADOW);
-      gl.uniform1i(p.u.uPbr, TU_PBR);
-      gl.uniform1f(p.u.uCarNight, th.nightLights);
-      gl.uniform1f(p.u.uShadowStrength, 1.0);
-      gl.uniform1f(p.u.uWetness, th.wetness !== undefined ? th.wetness : 0.5);
-      const cp = this._uCarPaint;
+      const gl = this.gl, pCar = this.p.car, pInst = this.p.carInst, th = this.theme, GL = global.GL;
+      const stats = this.stats, count = !bodyOnly, vpm = vp || this.viewProj;
+      const groups = this._carGroups;
+      for (let i = 0; i < 4; i++) groups[i].length = 0;
       for (let ci = 0; ci < cars.length; ci++) {
         const car = cars[ci];
-        const cm = this.carMeshes[car.carModel | 0] || this.car;
-        const livIdx = ((car.colorSet | 0) % LIV.length + LIV.length) % LIV.length;
-        const liv = LIV[livIdx];
-        const metal = METALS[((car.colorSet | 0) % METALS.length + METALS.length) % METALS.length];
-        const brake = clamp(0.42 + (car.brakeOut || 0) * 2.4 + (car.braking ? 0.5 : 0), 0.35, 3.4);
-        const head = th.headLight * (car.isPlayer ? 1.15 : 1.0);
-        cp.uPaintA = liv.a; cp.uPaintB = liv.b; cp.uPaintC = liv.c; cp.uMetalColor = metal;
-        cp.uBrakeLight = brake; cp.uHeadLight = head; cp.uLiveryId = livIdx;
-        this._setU(p, cp);
-        const base = this._carBase(car);
-        const body = this._carBody(car);
-        gl.uniformMatrix4fv(p.u.uModel, false, body);
-        for (const part of cm.parts) {
-          gl.uniform1i(p.u.uMatId, part.matId);
-          gl.bindVertexArray(part.mesh.vao);
-          gl.drawElements(gl.TRIANGLES, part.mesh.count, gl.UNSIGNED_INT, 0);
-          if (count) { this.stats.draws++; this.stats.tris += part.mesh.triCount; }
-        }
-        if (bodyOnly) continue;
-        // wheels
-        const steer = car.frontWheelAngle || 0;
-        const spin = -(car.wheelRot || 0) - this._carWheelSpin(car);
-        for (let wi = 0; wi < 4; wi++) {
-          const wx = (wi & 1) ? 0.845 : -0.845;
-          const front = wi < 2;
-          const wz = front ? -1.50 : 1.22;
-          const set = front ? cm.wheelF : cm.wheelR;
-          M4.translationOut(this._mWheelT, wx, 0.355, wz);
-          M4.rotXOut(this._mRotX, spin);
-          if (front) {
-            M4.rotYOut(this._mRotY, -steer);
-            M4.mulOut(this._mWheelR, this._mRotY, this._mRotX);
-          } else {
-            this._mWheelR.set(this._mRotX);
-          }
-          M4.mulOut(this._mWheelTmp, this._mWheelT, this._mWheelR);
-          const m = M4.mulOut(this._mWheelModel, base, this._mWheelTmp);
-          gl.uniformMatrix4fv(p.u.uModel, false, m);
-          for (const part of set) {
-            gl.uniform1i(p.u.uMatId, part.matId);
+        groups[((car.carModel | 0) & 3)].push(car);
+      }
+      const night = th.nightLights, wet = th.wetness !== undefined ? th.wetness : 0.5;
+      const cp = this._uCarPaint;
+
+      // ---- paint parts (matId 0 / 7): unique livery per car → drawn with the per-car `car` program ----
+      gl.useProgram(pCar.prog);
+      this._setU(pCar, atmo); this._setU(pCar, shU);
+      gl.uniformMatrix4fv(pCar.u.uViewProj, false, vpm);
+      gl.uniform1i(pCar.u.uShadowMap, TU_SHADOW);
+      gl.uniform1i(pCar.u.uPbr, TU_PBR);
+      gl.uniform1f(pCar.u.uCarNight, night);
+      gl.uniform1f(pCar.u.uShadowStrength, 1.0);
+      gl.uniform1f(pCar.u.uWetness, wet);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlas);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.shadow.tex);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.pbr.tex);
+      for (let m = 0; m < 4; m++) {
+        const list = groups[m]; if (!list.length) continue;
+        const cm = this.carMeshes[m];
+        if (!cm.paintParts.length) continue;
+        for (let i = 0; i < list.length; i++) {
+          const car = list[i];
+          const livIdx = ((car.colorSet | 0) % LIV.length + LIV.length) % LIV.length;
+          const liv = LIV[livIdx];
+          const metal = METALS[((car.colorSet | 0) % METALS.length + METALS.length) % METALS.length];
+          const brake = clamp(0.42 + (car.brakeOut || 0) * 2.4 + (car.braking ? 0.5 : 0), 0.35, 3.4);
+          const head = th.headLight * (car.isPlayer ? 1.15 : 1.0);
+          cp.uPaintA = liv.a; cp.uPaintB = liv.b; cp.uPaintC = liv.c; cp.uMetalColor = metal;
+          cp.uBrakeLight = brake; cp.uHeadLight = head; cp.uLiveryId = livIdx;
+          this._setU(pCar, cp);
+          gl.uniformMatrix4fv(pCar.u.uModel, false, this._carBody(car));
+          for (const part of cm.paintParts) {
+            gl.uniform1i(pCar.u.uMatId, part.matId);
+            this._setQ(pCar, part.mesh);
             gl.bindVertexArray(part.mesh.vao);
             gl.drawElements(gl.TRIANGLES, part.mesh.count, gl.UNSIGNED_INT, 0);
-            this.stats.draws++; this.stats.tris += part.mesh.triCount;
+            if (count) { stats.draws++; stats.tris += part.mesh.triCount; }
           }
+        }
+      }
+
+      // ---- all other body parts + wheels: GPU instanced, one draw per part per model ----
+      gl.useProgram(pInst.prog);
+      this._setU(pInst, atmo); this._setU(pInst, shU);
+      gl.uniformMatrix4fv(pInst.u.uViewProj, false, vpm);
+      gl.uniform1i(pInst.u.uShadowMap, TU_SHADOW);
+      gl.uniform1i(pInst.u.uPbr, TU_PBR);
+      gl.uniform1f(pInst.u.uCarNight, night);
+      gl.uniform1f(pInst.u.uShadowStrength, 1.0);
+      gl.uniform1f(pInst.u.uWetness, wet);
+      if (pInst.u.uMetalColor) gl.uniform3f(pInst.u.uMetalColor, 1, 1, 1);
+      if (pInst.u.uHeadLight) gl.uniform1f(pInst.u.uHeadLight, 1);
+      if (pInst.u.uBrakeLight) gl.uniform1f(pInst.u.uBrakeLight, 1);
+      const buf = this._carBuf, bufF = this._wheelBufF, bufR = this._wheelBufR;
+      for (let m = 0; m < 4; m++) {
+        const list = groups[m]; if (!list.length) continue;
+        const cm = this.carMeshes[m], n = list.length;
+        // body matrices (paint already done, tint filled per part category below)
+        for (let i = 0; i < n; i++) {
+          const body = this._carBody(list[i]), o = i * 20;
+          for (let k = 0; k < 16; k++) buf[o + k] = body[k];
+        }
+        for (const ip of cm.instParts) {
+          const mesh = ip.mesh, matId = ip.matId;
+          for (let i = 0; i < n; i++) {
+            const car = list[i], o = i * 20 + 16;
+            if (matId === 4) {
+              const metal = METALS[((car.colorSet | 0) % METALS.length + METALS.length) % METALS.length];
+              buf[o] = metal[0]; buf[o + 1] = metal[1]; buf[o + 2] = metal[2]; buf[o + 3] = 0;
+            } else if (matId === 5) {
+              buf[o] = 0; buf[o + 1] = th.headLight * (car.isPlayer ? 1.15 : 1.0); buf[o + 2] = 0; buf[o + 3] = 0;
+            } else if (matId === 6) {
+              buf[o] = clamp(0.42 + (car.brakeOut || 0) * 2.4 + (car.braking ? 0.5 : 0), 0.35, 3.4); buf[o + 1] = 0; buf[o + 2] = 0; buf[o + 3] = 0;
+            } else { buf[o] = 0; buf[o + 1] = 0; buf[o + 2] = 0; buf[o + 3] = 0; }
+          }
+          GL.updateCarInstances(gl, mesh, buf, n);
+          gl.uniform1i(pInst.u.uMatId, matId);
+          this._setQ(pInst, mesh);
+          gl.bindVertexArray(mesh.vao);
+          gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, n);
+          if (count) { stats.draws++; stats.tris += mesh.baseTris * n; }
+        }
+        if (bodyOnly) continue;
+        // wheels: front axle into bufF, rear axle into bufR (2 slots per car: left, right)
+        for (let i = 0; i < n; i++) {
+          const car = list[i];
+          const base = this._carBase(car);
+          const steer = car.frontWheelAngle || 0;
+          const spin = -(car.wheelRot || 0) - this._carWheelSpin(car);
+          const metal = METALS[((car.colorSet | 0) % METALS.length + METALS.length) % METALS.length];
+          for (let wi = 0; wi < 4; wi++) {
+            const wx = (wi & 1) ? 0.845 : -0.845, front = wi < 2, wz = front ? -1.50 : 1.22;
+            M4.translationOut(this._mWheelT, wx, 0.355, wz);
+            M4.rotXOut(this._mRotX, spin);
+            if (front) {
+              M4.rotYOut(this._mRotY, -steer);
+              M4.mulOut(this._mWheelR, this._mRotY, this._mRotX);
+            } else {
+              this._mWheelR.set(this._mRotX);
+            }
+            M4.mulOut(this._mWheelTmp, this._mWheelT, this._mWheelR);
+            const wm = M4.mulOut(this._mWheelModel, base, this._mWheelTmp);
+            const wb = front ? bufF : bufR, o = (i * 2 + (wi & 1)) * 20;
+            for (let k = 0; k < 16; k++) wb[o + k] = wm[k];
+            wb[o + 16] = metal[0]; wb[o + 17] = metal[1]; wb[o + 18] = metal[2]; wb[o + 19] = 0;
+          }
+        }
+        const wn = n * 2;
+        for (const wp of cm.wheelFInst) {
+          const mesh = wp.mesh;
+          GL.updateCarInstances(gl, mesh, bufF, wn);
+          gl.uniform1i(pInst.u.uMatId, wp.matId);
+          this._setQ(pInst, mesh);
+          gl.bindVertexArray(mesh.vao);
+          gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, wn);
+          if (count) { stats.draws++; stats.tris += mesh.baseTris * wn; }
+        }
+        for (const wp of cm.wheelRInst) {
+          const mesh = wp.mesh;
+          GL.updateCarInstances(gl, mesh, bufR, wn);
+          gl.uniform1i(pInst.u.uMatId, wp.matId);
+          this._setQ(pInst, mesh);
+          gl.bindVertexArray(mesh.vao);
+          gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, wn);
+          if (count) { stats.draws++; stats.tris += mesh.baseTris * wn; }
         }
       }
       gl.bindVertexArray(null);
@@ -1297,15 +1745,27 @@
       const gl = this.gl;
       dt = Math.min(Math.max(dt || 0, 0), 0.06);
       this.time += dt;
-      if (this.isMobile && !state.paused && dt > 0) {
-        this._perfAccT += dt;
-        this._perfFrames++;
-        if (this._perfAccT >= 1.6) {
-          const avgFps = this._perfFrames / this._perfAccT;
-          if (avgFps < 28 && this._perfLevel < 2) this._perfLevel = 2;
-          else if (avgFps < 38 && this._perfLevel < 1) this._perfLevel = 1;
-          else if (avgFps > 50 && this._perfLevel > 0) this._perfLevel--;
-          this._perfAccT = 0; this._perfFrames = 0;
+      // ---- adaptive quality for ALL devices (integrated GPUs / low-end hardware included) ----
+      // Measures average FPS in 1.5 s windows; degrades through perf levels 1..3 (internal resolution,
+      // shadow size, bloom chain, particles, reflection, god rays, tree/impostor LOD budgets) and
+      // recovers when there is headroom. The selected quality preset itself is never changed.
+      if (!state.paused && dt > 0) {
+        if (this._perfWarm > 0) this._perfWarm -= dt;
+        else {
+          this._perfAccT += dt; this._perfFrames++;
+          if (this._perfAccT >= 1.5) {
+            const avgFps = this._perfFrames / this._perfAccT;
+            let lv = this._perfLevel;
+            if (avgFps < 22) lv = Math.min(3, lv + 2);
+            else if (avgFps < 34) lv = Math.min(3, lv + 1);
+            else if (avgFps > 52) lv = Math.max(0, lv - 1);
+            if (lv !== this._perfLevel) {
+              this._perfLevel = lv;
+              this.resizeIfNeeded(true);
+              this._perfWarm = 0.8;
+            }
+            this._perfAccT = 0; this._perfFrames = 0;
+          }
         }
       }
       this.setTheme(state.theme || this.themeKey);
@@ -1313,11 +1773,19 @@
       this.resizeIfNeeded(false);
       const cars = state.cars || [];
       this._lastCars = cars;
+      const fs = this.frameStats;
+      for (const k in fs) fs[k] = 0;
       this._updateCamera(state, dt);
+      extractFrustum(this.viewProj, this._frustum);
       this._updateFx(state, state.paused ? 0 : dt);
       this._updateLamps(cars);
       this._updatePods(state);
       this.stats.draws = 0; this.stats.tris = 0;
+      // LOD budgets by adaptive perf level (runs before the shadow pass so it shares the tree stream)
+      this._treeFrac = TREE_FRAC[this._perfLevel];
+      this._impFrac = IMP_FRAC[this._perfLevel];
+      this._impMaxDist = IMP_DIST[this._perfLevel];
+      this._streamTrees(this._frustum);
 
       // shadow focus ahead of the action
       const pc = state.player || cars[0];
@@ -1338,10 +1806,18 @@
     }
 
     getStats() {
+      const fs = this.frameStats;
       return {
         sceneW: this.sceneW, sceneH: this.sceneH, canvasW: this.canvasW, canvasH: this.canvasH,
         tris: this.stats.tris, draws: this.stats.draws, shadow: this.shadow.size,
-        hdr: this.hdr, quality: this.qualityKey, pixelRatio: this.canvasW / Math.max(1, this.cssW)
+        hdr: this.hdr, quality: this.qualityKey, pixelRatio: this.canvasW / Math.max(1, this.cssW),
+        perfLevel: this._perfLevel,
+        shadowDraws: fs.shadowDraws, shadowTris: fs.shadowTris,
+        chunks: fs.chunks, chunksDrawn: fs.chunksDrawn, chunksCulled: fs.chunksCulled,
+        occluded: fs.occluded, occluders: fs.occluders, instCulled: fs.instCulled,
+        impostors: fs.impostors, impostorsDrawn: fs.impostorsDrawn, impostorsCulled: fs.impostorsCulled,
+        treesDrawn: fs.treesDrawn, treesCulled: fs.treesCulled,
+        world: this.world.stats
       };
     }
   }
